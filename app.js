@@ -1179,22 +1179,53 @@
     } else if (tab === 'template') {
       Promise.all([api('de.template.list'), api('layanan.list')]).then(function (allRes) {
         var tpls = allRes[0] || [], lyns = allRes[1] || [];
-        var tpl = tpls.find(function (x) { return x.id === STATE._selTplId; }) || tpls[0] || { id: 'TPL-BARU', kode: 'TPL-IUMK-2026', nama: 'Surat Rekomendasi IUMK', engine: 'docs', versi: 3, bidang: [], slotTtd: [], keluaran: ['pdf'], qrPerPenandatangan: 'YA' };
+        var isNewTpl = STATE._selTplId === 'BARU';
+        var tpl = isNewTpl
+          ? { id: 'BARU', kode: 'TPL-BARU-2026', nama: 'Template Baru', engine: 'docs', versi: 1, aktif: 'YA', fileId: '', bidang: [], slotTtd: [], keluaran: ['pdf'], qrPerPenandatangan: 'YA' }
+          : (tpls.find(function (x) { return x.id === STATE._selTplId; }) || tpls[0] || { id: 'BARU', kode: 'TPL-BARU-2026', nama: 'Template Baru', engine: 'docs', versi: 1, aktif: 'YA', fileId: '', bidang: [], slotTtd: [], keluaran: ['pdf'], qrPerPenandatangan: 'YA' });
         STATE._selTplId = tpl.id;
+        var aktifCount = tpls.filter(function (x) { return String(x.aktif || 'YA').toUpperCase() === 'YA'; }).length;
+        var listHtml =
+          '<div class="table-wrap" style="margin-bottom:18px">' +
+          '<div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">' +
+          '<div><h3>Daftar Template Aktif (<code class="mono">DE_Template</code>)</h3><p style="font-size:12.5px;color:var(--text-2)">Pilih template untuk melihat pemetaan placeholder, slot TTD, atau memindai ulang dokumen sumber.</p></div>' +
+          '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="badge b-ok mono">' + aktifCount + ' Template Aktif</span>' +
+          '<button class="btn btn-sm btn-primary btn-sq" id="btnNewTpl">' + ic('plus', 'ic-sm') + ' Template Baru</button></div></div>' +
+          '<table><thead><tr><th>Kode</th><th>Nama Template</th><th>Layanan Terkait</th><th>Engine</th><th>Versi &amp; Kolom</th><th>Status</th><th style="text-align:right">Aksi</th></tr></thead><tbody>' +
+          (tpls.length ? tpls.map(function (t) {
+            var isSel = !isNewTpl && t.id === tpl.id;
+            var linked = lyns.filter(function (l) { return l.de_template_id === t.id; });
+            var linkedTxt = linked.length ? linked.map(function (l) { return esc(l.kode_layanan || l.id_layanan); }).join(', ') : '<span style="color:var(--text-2)">Belum tertaut</span>';
+            var engLbl = t.engine === 'sheets' ? 'Sheets' : (t.engine === 'slides' ? 'Slides' : 'Docs');
+            var bCount = Array.isArray(t.bidang) ? t.bidang.length : 0;
+            var isAktif = String(t.aktif || 'YA').toUpperCase() === 'YA';
+            return '<tr class="' + (isSel ? 'row-selected' : '') + '">' +
+              '<td class="mono" style="font-weight:700;color:var(--primary)">' + esc(t.kode || t.id) + '</td>' +
+              '<td><b>' + esc(t.nama || t.kode) + '</b><div class="mono" style="font-size:11px;color:var(--text-2)">' + esc(t.id) + '</div></td>' +
+              '<td style="font-size:12.5px">' + linkedTxt + '</td>' +
+              '<td><span class="badge b-info">' + engLbl + '</span></td>' +
+              '<td class="mono" style="font-size:12px">v' + esc(t.versi || 1) + ' • ' + bCount + ' bidang</td>' +
+              '<td><span class="badge ' + (isAktif ? 'b-ok' : 'b-muted') + '">' + (isAktif ? 'Aktif' : 'Nonaktif') + '</span></td>' +
+              '<td style="text-align:right"><button class="btn btn-sm ' + (isSel ? 'btn-soft' : 'btn-outline') + '" data-pick-tpl="' + esc(t.id) + '">' + (isSel ? 'Dipilih' : 'Kelola') + '</button></td></tr>';
+          }).join('') : '<tr><td colspan="7" style="text-align:center;color:var(--text-2);padding:20px">Belum ada template aktif di DE_Template. Klik <b>+ Template Baru</b> lalu pindai URL Google Docs/Sheets/Slides.</td></tr>') +
+          '</tbody></table></div>';
         box.innerHTML =
           '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px">' +
-          '<button class="btn btn-sm btn-ghost" data-admin-tab="layanan">' + ic('arrowLeft', 'ic-sm') + ' Kembali ke Master Layanan</button>' +
-          '<div style="display:flex;gap:6px"><span class="badge b-ok mono">DE_Template · Aktif</span><span class="badge b-primary mono" id="tplVersiBadge">Versi ' + esc(tpl.versi || 1) + '</span></div></div>' +
+          '<button class="btn btn-sm btn-ghost" data-admin-tab="layanan">' + ic('arrowLeft', 'ic-sm') + ' Kembali ke Master Pelayanan</button>' +
+          '<div style="display:flex;gap:6px"><span class="badge ' + (isNewTpl ? 'b-warn' : 'b-ok') + ' mono">' + (isNewTpl ? 'Template Baru' : 'DE_Template · Aktif') + '</span><span class="badge b-primary mono" id="tplVersiBadge">Versi ' + esc(tpl.versi || 1) + '</span></div></div>' +
 
-          '<div class="card" style="margin-bottom:16px"><div class="sec-head"><div><h3>Tautan Layanan &amp; Sumber Template</h3><p style="font-size:13px;color:var(--text-2)">Pilih layanan publik dan tautkan template resmi dari folder <code class="mono">05_Template_DE/</code>.</p></div>' +
+          listHtml +
+
+          '<div class="card" style="margin-bottom:16px"><div class="sec-head"><div><h3>Tautan Layanan &amp; Sumber Template</h3><p style="font-size:13px;color:var(--text-2)">Pilih layanan publik dan tautkan template <b>Google Docs / Sheets / Slides</b> dari folder <code class="mono">05_Template_DE/</code> (bukan file <code class="mono">.docx</code> mentah).</p></div>' +
           '<label style="display:flex;align-items:center;gap:7px;font-size:13px;font-weight:600;cursor:pointer"><input type="checkbox" checked> Jadikan Template Default Layanan</label></div>' +
           '<div class="grid-3" style="margin-bottom:14px">' +
           '<div class="form-group" style="margin:0"><label>Layanan Terkait (<code class="mono">de_template_id</code>)</label><select class="select" id="tplSelLyn">' + lyns.map(function (l) { return '<option value="' + esc(l.id_layanan) + '"' + (l.de_template_id === tpl.id ? ' selected' : '') + '>' + esc(l.id_layanan) + ' · ' + esc(l.nama_layanan) + '</option>'; }).join('') + '</select></div>' +
           '<div class="form-group" style="margin:0"><label>Engine Template</label><select class="select" id="tplSelEngine"><option value="docs"' + (tpl.engine === 'docs' ? ' selected' : '') + '>Google Docs (Surat Resmi)</option><option value="sheets"' + (tpl.engine === 'sheets' ? ' selected' : '') + '>Google Sheets (Daftar / Lampiran)</option><option value="slides"' + (tpl.engine === 'slides' ? ' selected' : '') + '>Google Slides (Sertifikat / Piagam)</option></select></div>' +
           '<div class="form-group" style="margin:0"><label>Kode Template (<code class="mono">kode</code>)</label><input class="input mono" id="tplKodeIn" value="' + esc(tpl.kode) + '"></div></div>' +
           '<div class="form-group" style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px"><label style="margin:0">URL Template Google Drive (<code class="mono">05_Template_DE/</code>)</label><span class="badge b-ok">' + ic('shieldCheck', 'ic-sm') + ' Tervalidasi di folder 05_Template_DE/</span></div>' +
-          '<div style="display:flex;gap:8px;flex-wrap:wrap"><input class="input mono" id="tplUrlIn" style="flex:1;min-width:220px" value="' + esc(tpl.fileId ? 'https://docs.google.com/document/d/' + tpl.fileId + '/edit' : 'https://docs.google.com/document/d/1TPL_IUMK_SUKARESMI_2026/edit') + '">' +
-          '<button class="btn btn-primary btn-sq" id="btnPindaiTpl">' + ic('sparkles', 'ic-sm') + ' Pindai Placeholder</button></div></div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap"><input class="input mono" id="tplUrlIn" style="flex:1;min-width:220px" value="' + esc(tpl.fileId ? 'https://docs.google.com/document/d/' + tpl.fileId + '/edit' : '') + '" placeholder="https://docs.google.com/document/d/.../edit">' +
+          '<button class="btn btn-primary btn-sq" id="btnPindaiTpl">' + ic('sparkles', 'ic-sm') + ' Pindai Placeholder</button></div>' +
+          '<small style="display:block;margin-top:6px;color:var(--text-2);font-size:11.5px">Jika file masih berformat <b>.docx</b>, buka di Google Docs lalu klik <b>File → Save as Google Docs</b> terlebih dahulu, kemudian tempel URL file Google Docs yang baru.</small></div>' +
           '<div class="alert-box alert-warn" id="tplAlertSkema" style="justify-content:space-between;align-items:center;flex-wrap:wrap">' +
           '<div style="display:flex;gap:8px;align-items:center">' + ic('alert', 'ic-sm') + '<span>Peringatan skema (<code class="mono">skema.hilang</code>): 1 placeholder lama (<code class="mono">{{NAMA_USAHA_LAMA}}</code>) tidak lagi ditemukan pada dokumen versi terbaru.</span></div>' +
           '<button class="btn btn-sm btn-outline btn-sq" id="btnArsipSkema">Arsipkan Kolom Hilang</button></div></div>' +
@@ -1235,6 +1266,7 @@
           '<div class="tpl-foot-bar"><span style="font-size:12.5px;color:var(--text-2)">Perubahan skema otomatis membersihkan cache <code class="mono">CacheService</code> agar form operator langsung terbarui.</span>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-outline btn-sq" id="btnSaveTplVer">Simpan sebagai Versi Baru (v' + (Number(tpl.versi || 1) + 1) + ')</button><button class="btn btn-primary btn-sq" id="btnSaveTplAktif">Simpan Pengaturan Aktif</button></div></div>';
 
+        $('btnNewTpl').onclick = function () { STATE._selTplId = 'BARU'; loadAdminTab(); toast('Mode tambah template baru aktif. Tempel URL Google Docs/Sheets/Slides lalu klik Pindai Placeholder.', 'ok'); };
         $('btnArsipSkema').onclick = function () { $('tplAlertSkema').classList.add('hidden'); toast('Placeholder lama diarsipkan.', 'ok'); };
         $('btnAddSlotTpl').onclick = function () {
           var l = $('tplSlotList'), n = l.children.length + 1, div = document.createElement('div');
@@ -1246,7 +1278,18 @@
         $('btnSaveTplAktif').onclick = function () { toast('Pengaturan template aktif layanan berhasil disimpan.', 'ok'); };
         $('btnPindaiTpl').onclick = function () {
           if (IS_DEMO) return toast('Pemindaian placeholder {{...}} selesai (Mode Pratinjau).', 'ok');
-          api('de.template.pindai', { url: $('tplUrlIn').value.trim(), kode: $('tplKodeIn').value.trim(), id: tpl.id }).then(function (r) { toast('Berhasil pindai ' + r.jumlahPenanda + ' placeholder!', 'ok'); loadAdminTab(); }).catch(function (e) { toast(e.message, 'err'); });
+          var urlVal = $('tplUrlIn').value.trim();
+          if (!urlVal) return toast('Tempel URL Google Docs/Sheets/Slides terlebih dahulu.', 'err');
+          api('de.template.pindai', { url: urlVal, kode: $('tplKodeIn').value.trim(), id: isNewTpl ? '' : tpl.id })
+            .then(function (r) { toast('Berhasil pindai ' + r.jumlahPenanda + ' placeholder!', 'ok'); if (r.id) STATE._selTplId = r.id; loadAdminTab(); })
+            .catch(function (e) {
+              var msg = String(e.message || e);
+              if (msg.indexOf('wordprocessingml') >= 0) {
+                toast('File masih berformat .docx mentah. Buka di Google Docs → File → Save as Google Docs, lalu gunakan URL file yang baru.', 'err');
+              } else {
+                toast(msg, 'err');
+              }
+            });
         };
       });
     } else if (tab === 'pejabat') {
@@ -1764,6 +1807,8 @@
     }
     var pkPjb = e.target.closest('[data-pick-pjb]');
     if (pkPjb) { STATE._selPjbId = pkPjb.dataset.pickPjb; loadAdminTab(); return; }
+    var pkTpl = e.target.closest('[data-pick-tpl]');
+    if (pkTpl) { STATE._selTplId = pkTpl.dataset.pickTpl; loadAdminTab(); return; }
     if (e.target.closest('#btnToggleSkelLoket')) {
       var lb = $('loketTable'); if (lb) { if (lb.dataset.skel === '1') { lb.dataset.skel = '0'; renderLoketTable(STATE._lastLoketRows || []); } else { lb.dataset.skel = '1'; lb.innerHTML = skelTable(6); } }
       return;
