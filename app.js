@@ -1,7 +1,7 @@
 /* ==========================================================================
- * GAPURA SUKARESMI — PWA Frontend SPA (v1.1)
+ * GAPURA SUKARESMI — PWA Frontend SPA (v1.2 — Sinkron Stitch v1.1 & PRD v1.2)
  * Kecamatan Sukaresmi, Kabupaten Garut
- * Arsitektur: GAS REST API (POST text/plain) + SWR Cache + Offline Demo Mode
+ * Arsitektur: GAS REST API (POST text/plain) + Offline Preview Mode
  * ========================================================================== */
 (function () {
   'use strict';
@@ -10,35 +10,53 @@
   var GAS_URL = String(CFG.GAS_URL || '').trim();
   var IS_DEMO = !GAS_URL || GAS_URL.indexOf('https://script.google.com/') !== 0;
 
+  var TESTIMONI = [
+    { nama: 'Euis Kartika', desa: 'Desa Sukaresmi', teks: 'Syarat SKTM sangat jelas di video dan PDF. Tidak perlu bolak-balik ke kecamatan, cukup pantau dari HP sampai surat terbit!' },
+    { nama: 'Asep Saepudin', desa: 'Desa Mekarjaya', teks: 'Pengajuan rekomendasi IUMK cepat sekali, dapat kabar otomatis lewat WhatsApp dan PDF resminya bisa langsung dicek QR-nya.' },
+    { nama: 'Neng Siti Maryam', desa: 'Desa Padamukti', teks: 'Tampilannya sederhana dan ramah di ponsel. Orang tua saya juga mudah mengikuti tahapan roadmap sampai berkas selesai.' },
+    { nama: 'Dadan Ramdani', desa: 'Desa Cintadamai', teks: 'Fitur verifikasi hash PDF membuat pihak bank langsung percaya dengan keaslian surat keterangan usaha dari kecamatan.' },
+    { nama: 'Tatang Suryana', desa: 'Desa Sukajaya', teks: 'Pelayanan makin transparan, setiap perpindahan tahap dari loket sampai tanda tangan Camat selalu tercatat waktunya.' },
+    { nama: 'Wiwik Hartini', desa: 'Desa Sukamulya', teks: 'Formulir persyaratan bisa langsung diunduh sebelum daftar. Proses di loket jadi jauh lebih singkat dan tertib.' }
+  ];
+
   var STATE = {
     route: 'home',
     param: null,
     katFilter: 'Semua',
     searchSvc: '',
+    testiIdx: 0,
     loketTab: 'SEMUA',
+    loketLyn: '',
     loketQ: '',
+    dashPeriode: '30 Hari',
     adminTab: 'layanan',
+    pejabatSub: 'pejabat',
+    auditQ: '',
     katalog: null,
     user: null,
     token: '',
     bootBadge: { baru: 0, revisi: 0, siapSurat: 0, menungguTtd: 0 },
     demo: null,
     installPrompt: null,
-    cache: {},
-    drawerTiket: null,
-    deTiketId: null
+    deTiketId: null,
+    deFormats: ['pdf'],
+    deBlokRows: []
   };
 
-  // Pulihkan sesi petugas dari sessionStorage (sesuai gas-scale-turbo2)
   try {
     STATE.token = sessionStorage.getItem('gs_token') || '';
     var uRaw = sessionStorage.getItem('gs_user');
     if (uRaw) STATE.user = JSON.parse(uRaw);
   } catch (e) {}
 
-  // Inisialisasi demo lokal (HANYA saat GAS_URL kosong)
   if (IS_DEMO && window.DEMO_SEED) {
     STATE.demo = JSON.parse(JSON.stringify(window.DEMO_SEED));
+    STATE.demo.pengaturan = {
+      NOTIF_WA_AKTIF: 'on',
+      NOTIF_EMAIL_AKTIF: 'on',
+      WA_TPL_STATUS: 'Halo {nama}, permohonan {layanan} (Tiket: {no_tiket}) berstatus: *{status}*. {catatan}\nCek detail: {link_lacak}',
+      EMAIL_TPL_SUBJEK: '[GAPURA SUKARESMI] Update Tiket {no_tiket} — {status}'
+    };
     STATE.katalog = { institusi: STATE.demo.institusi, layanan: STATE.demo.layanan };
   }
 
@@ -56,7 +74,7 @@
     el.className = 'toast ' + (type || 'ok');
     el.innerHTML = ic(type === 'err' ? 'alert' : (type === 'info' ? 'bell' : 'checkCircle'), 'ic-sm') + '<span>' + esc(msg) + '</span>';
     root.appendChild(el);
-    setTimeout(function () { el.style.opacity = '0'; setTimeout(function () { el.remove(); }, 260); }, 3200);
+    setTimeout(function () { el.style.opacity = '0'; setTimeout(function () { el.remove(); }, 260); }, 3400);
   }
   function setProg(on) {
     var p = $('topProgress');
@@ -67,9 +85,9 @@
   function labelStatus(s) {
     var map = {
       BARU: 'Baru', VERIFIKASI_LOKET: 'Verifikasi', REVISI: 'Perlu Revisi',
-      DITOLAK: 'Ditolak', DISETUJUI_LOKET: 'Siap Buat Surat', PEMBUATAN_DOKUMEN: 'Pembuatan Surat',
+      DITOLAK: 'Ditolak', DISETUJUI_LOKET: 'Disetujui / Siap Surat', PEMBUATAN_DOKUMEN: 'Pembuatan Surat',
       MENUNGGU_TTD: 'Menunggu TTD', SELESAI: 'Selesai / Terbit', TERBIT: 'Terbit (Sah)',
-      DITARIK: 'Ditarik Kembali', DRAF: 'Draf'
+      DITARIK: 'Ditarik Kembali', DRAF: 'Draf', ANTRI: 'Antri', TERKIRIM: 'Terkirim', GAGAL: 'Gagal'
     };
     return map[s] || s || '-';
   }
@@ -82,6 +100,29 @@
   function maskNik(nik) {
     nik = String(nik || '');
     return nik.length >= 10 ? nik.slice(0, 6) + '******' + nik.slice(-4) : '••••';
+  }
+  function skelTable(n) {
+    var rows = '';
+    for (var i = 0; i < (n || 5); i++) {
+      rows += '<div class="skel-row"><div class="skel skel-line"></div><div class="skel skel-line"></div><div class="skel skel-line"></div><div class="skel skel-line"></div><div class="skel skel-line"></div></div>';
+    }
+    return '<div class="table-wrap">' + rows + '</div>';
+  }
+  function exportCsvFile(filename, headers, rows) {
+    var csvCell = function (v) {
+      var s = String(v === undefined || v === null ? '' : v).replace(/"/g, '""');
+      if (/^[=+\-@]/.test(s)) s = "'" + s;
+      return '"' + s + '"';
+    };
+    var lines = [headers.map(csvCell).join(',')].concat(rows.map(function (r) { return r.map(csvCell).join(','); }));
+    var blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast('CSV diunduh: ' + filename, 'ok');
   }
 
   // ─── Service Worker & PWA Install ─────────────────────────────────────────
@@ -98,8 +139,7 @@
   });
 
   // ─── Klien API REST GAS (POST text/plain bebas CORS preflight) ────────────
-  function api(action, payload, opts) {
-    opts = opts || {};
+  function api(action, payload) {
     if (IS_DEMO) return demoApi(action, payload || {});
     setProg(true);
     var req = { action: action, token: STATE.token, payload: payload || {} };
@@ -114,7 +154,7 @@
       if (res.nq > 0) fetch(GAS_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'notif.kuras', token: STATE.token, payload: {} }) }).catch(function () {});
       if (!res.ok) {
         var er = res.error || {};
-        if (er.code === 'AUTH_REQUIRED' && action !== 'auth.login') { logout(true); }
+        if (er.code === 'AUTH_REQUIRED' && action !== 'auth.login') logout(true);
         throw new Error(er.message || 'Terjadi kesalahan server.');
       }
       return res.data;
@@ -124,7 +164,7 @@
     });
   }
 
-  // ─── Simulator Backend Lokal (HANYA saat IS_DEMO = true) ──────────────────
+  // ─── Simulator Backend Lokal (HANYA saat GAS_URL kosong) ──────────────────
   function demoApi(action, p) {
     var d = STATE.demo;
     return new Promise(function (resolve, reject) {
@@ -135,21 +175,21 @@
           if (nik.length !== 16) return reject(new Error('NIK wajib 16 digit angka.'));
           var lyn = d.layanan.find(function (l) { return l.id_layanan === p.id_layanan; });
           var no = 'GS-2026-00' + (45 + d.permohonan.length);
-          var row = {
+          var now = new Date().toISOString().slice(0, 16).replace('T', ' ');
+          d.permohonan.unshift({
             no_tiket: no, id_layanan: p.id_layanan, kode_layanan: lyn.kode_layanan, nama_layanan: lyn.nama_layanan,
             nik: nik, nama_pemohon: p.nama_pemohon, alamat_desa: p.alamat_desa, no_wa: p.no_wa, email: p.email,
             catatan_pemohon: p.catatan_pemohon || '', status_tahap: 'BARU', catatan_petugas: '',
-            tgl_pengajuan: new Date().toISOString().slice(0, 16).replace('T', ' '), sla_jam: lyn.estimasi_sla_jam,
-            de_dokumen_id: '', berkas: (p.berkas || []).map(function (b) { return { nama: b.nama, ukuran: 180000 }; })
-          };
-          d.permohonan.unshift(row);
-          d.logs.unshift({ id: 'L' + Date.now(), no_tiket: no, status_lama: '', status_baru: 'BARU', actor_nama: p.nama_pemohon, actor_role: 'WARGA', catatan: 'Permohonan baru diterima sistem (Pratinjau Lokal).', waktu: row.tgl_pengajuan });
-          d.notifs.unshift({ id: 'N' + Date.now(), no_tiket: no, event_trigger: 'BARU', kanal: 'WA', tujuan: p.no_wa, status_kirim: 'TERKIRIM', waktu: row.tgl_pengajuan });
+            tgl_pengajuan: now, sla_jam: lyn.estimasi_sla_jam, de_dokumen_id: '',
+            berkas: (p.berkas || []).map(function (b) { return { nama: b.nama, ukuran: 180000 }; })
+          });
+          d.logs.unshift({ id: 'L' + Date.now(), no_tiket: no, status_lama: '', status_baru: 'BARU', actor_nama: p.nama_pemohon, actor_role: 'WARGA', catatan: 'Permohonan baru diterima sistem.', waktu: now });
+          d.notifs.unshift({ id: 'N' + Date.now(), no_tiket: no, event_trigger: 'BARU', kanal: 'WA', tujuan: p.no_wa, status_kirim: 'TERKIRIM', waktu: now });
           return resolve({ no_tiket: no, nama_layanan: lyn.nama_layanan, status_tahap: 'BARU' });
         }
         if (action === 'publik.lacak') {
           var t = d.permohonan.find(function (x) { return x.no_tiket.toUpperCase() === String(p.no_tiket || '').trim().toUpperCase(); });
-          if (!t) return reject(new Error('Nomor tiket "' + p.no_tiket + '" tidak ditemukan. Coba GS-2026-0042 atau GS-2026-0043.'));
+          if (!t) return reject(new Error('Nomor tiket "' + p.no_tiket + '" tidak ditemukan.'));
           var dok = t.de_dokumen_id ? d.dokumen.find(function (x) { return x.id === t.de_dokumen_id; }) : null;
           return resolve({
             no_tiket: t.no_tiket, nama_layanan: t.nama_layanan, status_tahap: t.status_tahap,
@@ -171,7 +211,7 @@
             valid: dk.status === 'TERBIT', status: dk.status, kode_verifikasi: dk.kodeVerifikasi,
             nomor: dk.nomor, perihal: (dk.dataIsian || {}).PERIHAL || dk.templateNama,
             instansi: 'Kecamatan Sukaresmi, Kabupaten Garut', terbit: dk.terbit, hash_pdf: dk.hashPdf,
-            penandatangan: dk.penandatangan
+            penandatangan: dk.penandatangan, alasan: dk.alasan || ''
           });
         }
         if (action === 'auth.login') {
@@ -192,7 +232,12 @@
         }
         if (action === 'permohonan.list') {
           var arr = d.permohonan.slice();
-          if (p.status && p.status !== 'SEMUA') arr = arr.filter(function (r) { return r.status_tahap === p.status; });
+          if (p.status && p.status !== 'SEMUA') {
+            arr = arr.filter(function (r) {
+              return p.status === 'SIAP_SURAT' ? (r.status_tahap === 'DISETUJUI_LOKET' || r.status_tahap === 'PEMBUATAN_DOKUMEN') : r.status_tahap === p.status;
+            });
+          }
+          if (p.id_layanan) arr = arr.filter(function (r) { return r.id_layanan === p.id_layanan; });
           if (p.q) {
             var q = p.q.toLowerCase();
             arr = arr.filter(function (r) { return (r.no_tiket + ' ' + r.nama_pemohon + ' ' + r.alamat_desa + ' ' + r.nama_layanan).toLowerCase().indexOf(q) >= 0; });
@@ -202,84 +247,116 @@
         if (action === 'permohonan.aksiLoket') {
           var row2 = d.permohonan.find(function (r) { return r.no_tiket === p.no_tiket; });
           if (!row2) return reject(new Error('Tiket tidak ditemukan.'));
+          if ((p.status_baru === 'REVISI' || p.status_baru === 'DITOLAK') && String(p.catatan || '').trim().length < 4) {
+            return reject(new Error('Catatan alasan wajib diisi untuk Revisi/Tolak.'));
+          }
           var lama = row2.status_tahap;
           row2.status_tahap = p.status_baru; row2.catatan_petugas = p.catatan || '';
-          d.logs.unshift({ id: 'L' + Date.now(), no_tiket: row2.no_tiket, status_lama: lama, status_baru: p.status_baru, actor_nama: (STATE.user || {}).nama || 'Petugas', actor_role: (STATE.user || {}).role || 'PETUGAS_LOKET', catatan: p.catatan || 'Diproses petugas loket.', waktu: new Date().toISOString().slice(0, 16).replace('T', ' ') });
+          d.logs.unshift({ id: 'L' + Date.now(), no_tiket: row2.no_tiket, status_lama: lama, status_baru: p.status_baru, actor_nama: (STATE.user || {}).nama || 'Petugas', actor_role: (STATE.user || {}).role || 'PETUGAS_LOKET', catatan: p.catatan || (p.status_baru === 'DISETUJUI_LOKET' ? 'APPROVE — Berkas disetujui untuk pembuatan surat.' : 'Diproses petugas loket.'), waktu: new Date().toISOString().slice(0, 16).replace('T', ' ') });
           return resolve({ no_tiket: row2.no_tiket, status_tahap: p.status_baru });
         }
         if (action === 'de.template.list') return resolve(d.templates);
         if (action === 'de.pejabat.list') return resolve(d.pejabat);
+        if (action === 'de.pin.atur') {
+          if (!/^\d{6}$/.test(String(p.pin || ''))) return reject(new Error('PIN harus tepat 6 angka.'));
+          var pj = d.pejabat.find(function (x) { return x.email.toLowerCase() === ((STATE.user || {}).email || '').toLowerCase(); });
+          if (pj) pj.adaPin = true;
+          return resolve({ message: 'PIN 6 digit berhasil diperbarui.' });
+        }
         if (action === 'de.dokumen.listTtd') return resolve(d.dokumen.filter(function (x) { return x.status === 'MENUNGGU_TTD'; }));
+        if (action === 'de.dokumen.listAll') return resolve(d.dokumen.map(function (x) { return { id: x.id, nomor: x.nomor, status: x.status, templateId: x.templateId, kodeVerifikasi: x.kodeVerifikasi, terbit: x.terbit, no_tiket: (x.dataIsian || {}).NO_TIKET || '' }; }));
         if (action === 'de.dokumen.buatDariTiket') {
           var tkt = d.permohonan.find(function (r) { return r.no_tiket === p.no_tiket; });
           var tpl = d.templates.find(function (x) { return x.id === p.templateId; }) || d.templates[0];
           var dId = tkt.de_dokumen_id || ('DOK-' + Math.floor(1000 + Math.random() * 9000));
-          var now = new Date().toISOString().slice(0, 16).replace('T', ' ');
+          var now2 = new Date().toISOString().slice(0, 16).replace('T', ' ');
           var ttdList = tpl.slotTtd.map(function (s) {
             var pjb = d.pejabat.find(function (x) { return x.id === s.pejabatId; }) || d.pejabat[0];
             return { slot: s.slot, label: s.label, urutan: s.urutan, pejabatId: pjb.id, nama: pjb.nama + ', ' + pjb.gelar, jabatan: pjb.jabatan, status: 'MENUNGGU', metode: '', waktu: '' };
           });
-          var dkObj = { id: dId, templateId: tpl.id, templateNama: tpl.nama, engine: tpl.engine, nomor: '', status: p.ajukanTtd ? 'MENUNGGU_TTD' : 'DRAF', dataIsian: Object.assign({}, p.dataIsian, { NO_TIKET: tkt.no_tiket, NIK: tkt.nik, NAMA_PEMOHON: tkt.nama_pemohon, ALAMAT_DESA: tkt.alamat_desa, NAMA_LAYANAN: tkt.nama_layanan }), penandatangan: ttdList, kodeVerifikasi: '', hashPdf: '', berkas: [], dibuat: now, terbit: '' };
+          var dkObj = { id: dId, templateId: tpl.id, templateNama: tpl.nama, engine: tpl.engine, nomor: '', status: p.ajukanTtd ? 'MENUNGGU_TTD' : 'DRAF', dataIsian: Object.assign({}, p.dataIsian, { NO_TIKET: tkt.no_tiket, NIK: tkt.nik, NAMA_PEMOHON: tkt.nama_pemohon, ALAMAT_DESA: tkt.alamat_desa, NAMA_LAYANAN: tkt.nama_layanan }), penandatangan: ttdList, kodeVerifikasi: '', hashPdf: '', berkas: [], dibuat: now2, terbit: '' };
           var idx = d.dokumen.findIndex(function (x) { return x.id === dId; });
           if (idx >= 0) d.dokumen[idx] = dkObj; else d.dokumen.unshift(dkObj);
           tkt.de_dokumen_id = dId;
           tkt.status_tahap = p.ajukanTtd ? 'MENUNGGU_TTD' : 'PEMBUATAN_DOKUMEN';
-          d.logs.unshift({ id: 'L' + Date.now(), no_tiket: tkt.no_tiket, status_lama: 'DISETUJUI_LOKET', status_baru: tkt.status_tahap, actor_nama: (STATE.user || {}).nama || 'Operator', actor_role: (STATE.user || {}).role || 'PETUGAS_LOKET', catatan: p.ajukanTtd ? 'Draf surat diajukan untuk TTD pejabat.' : 'Draf surat disimpan.', waktu: now });
+          d.logs.unshift({ id: 'L' + Date.now(), no_tiket: tkt.no_tiket, status_lama: 'DISETUJUI_LOKET', status_baru: tkt.status_tahap, actor_nama: (STATE.user || {}).nama || 'Operator', actor_role: (STATE.user || {}).role || 'PETUGAS_LOKET', catatan: p.ajukanTtd ? 'BUAT_SURAT — Diajukan ke slot penanda tangan.' : 'Draf surat disimpan.', waktu: now2 });
           return resolve({ dokumenId: dId, status: dkObj.status, status_tiket: tkt.status_tahap });
         }
         if (action === 'de.ttd.setujui') {
           var doc = d.dokumen.find(function (x) { return x.id === p.dokumenId; });
           var slot = doc.penandatangan.find(function (s) { return Number(s.slot) === Number(p.slot); });
+          var pre = doc.penandatangan.some(function (x) { return Number(x.urutan) < Number(slot.urutan) && x.status !== 'SETUJU'; });
+          if (pre) return reject(new Error('Menunggu persetujuan penanda tangan urutan sebelumnya.'));
           if (!p.bypass && !/^\d{6}$/.test(String(p.pin || ''))) return reject(new Error('Masukkan tepat 6 digit angka PIN.'));
           if (p.bypass && String(p.catatan || '').trim().length < 5) return reject(new Error('Alasan bypass minimal 5 karakter.'));
           slot.status = 'SETUJU'; slot.metode = p.bypass ? 'BYPASS' : 'GOOGLE+PIN'; slot.waktu = new Date().toISOString().slice(0, 16).replace('T', ' ');
           var rem = doc.penandatangan.filter(function (s) { return s.status !== 'SETUJU'; }).length;
-          if (rem > 0) return resolve({ status: 'MENUNGGU_TTD', sisa: rem, message: 'Slot disetujui. Menunggu ' + rem + ' pejabat lagi.' });
+          if (rem > 0) return resolve({ status: 'MENUNGGU_TTD', sisa: rem, message: 'Slot disetujui (' + slot.metode + '). Menunggu ' + rem + ' pejabat lagi.' });
           doc.status = 'TERBIT';
           doc.nomor = '043/' + doc.templateId.replace('TPL-', '') + '-KEC.SKR/XII/2026';
           doc.kodeVerifikasi = 'GSKR2026' + Math.random().toString(36).slice(2, 14).toUpperCase();
           doc.hashPdf = '9f2c8b7a6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a';
           doc.terbit = slot.waktu;
-          doc.berkas = [{ format: 'pdf', nama: doc.id + '.pdf' }];
+          doc.berkas = [{ format: 'pdf', nama: doc.id + '.pdf' }, { format: 'docx', nama: doc.id + '.docx' }];
           var tk = d.permohonan.find(function (x) { return x.de_dokumen_id === doc.id || x.no_tiket === doc.dataIsian.NO_TIKET; });
           if (tk) {
             tk.status_tahap = 'SELESAI'; tk.kode_verifikasi_qr = doc.kodeVerifikasi; tk.nomor_surat = doc.nomor; tk.tgl_selesai = slot.waktu;
-            d.logs.unshift({ id: 'L' + Date.now(), no_tiket: tk.no_tiket, status_lama: 'MENUNGGU_TTD', status_baru: 'SELESAI', actor_nama: slot.nama, actor_role: 'PEJABAT_TTE', catatan: 'Terbit resmi No. ' + doc.nomor + ' (' + slot.metode + ').', waktu: slot.waktu });
+            d.logs.unshift({ id: 'L' + Date.now(), no_tiket: tk.no_tiket, status_lama: 'MENUNGGU_TTD', status_baru: 'SELESAI', actor_nama: slot.nama, actor_role: 'PEJABAT_TTE', catatan: 'TERBIT — No. ' + doc.nomor + ' (' + slot.metode + '), hashPdf & Verifikasi Pusat aktif.', waktu: slot.waktu });
           }
-          return resolve({ status: 'TERBIT', nomor: doc.nomor, kodeVerifikasi: doc.kodeVerifikasi, hashPdf: doc.hashPdf });
+          return resolve({ status: 'TERBIT', nomor: doc.nomor, kodeVerifikasi: doc.kodeVerifikasi, hashPdf: doc.hashPdf, berkas: doc.berkas });
         }
         if (action === 'de.dokumen.tarikKembali') {
           var dr = d.dokumen.find(function (x) { return x.id === p.dokumenId; });
           if (!dr) return reject(new Error('Dokumen tidak ditemukan.'));
-          dr.status = 'DITARIK';
+          if (String(p.alasan || '').trim().length < 5) return reject(new Error('Alasan penarikan wajib minimal 5 karakter.'));
+          dr.status = 'DITARIK'; dr.alasan = p.alasan;
           var tr = d.permohonan.find(function (x) { return x.de_dokumen_id === dr.id; });
           if (tr) tr.status_tahap = 'DITARIK';
+          d.logs.unshift({ id: 'L' + Date.now(), no_tiket: (dr.dataIsian || {}).NO_TIKET || dr.id, status_lama: 'SELESAI', status_baru: 'DITARIK', actor_nama: (STATE.user || {}).nama || 'Admin', actor_role: 'SUPER_ADMIN', catatan: 'DITARIK — ' + p.alasan, waktu: new Date().toISOString().slice(0, 16).replace('T', ' ') });
           return resolve({ status: 'DITARIK' });
         }
         if (action === 'dash.kpi') {
           var rows = d.permohonan;
-          var tot = rows.length + 1243;
-          var sel = rows.filter(function (x) { return x.status_tahap === 'SELESAI'; }).length + 939;
+          var mult = STATE.dashPeriode === 'Hari Ini' ? 0.08 : (STATE.dashPeriode === '7 Hari' ? 0.32 : (STATE.dashPeriode === 'Triwulan' ? 2.8 : 1));
           return resolve({
-            total: tot, selesai: sel, persen_selesai: 92.4,
+            total: Math.round(1248 * mult), selesai: Math.round(944 * mult), persen_selesai: 92.4,
             siap_surat: rows.filter(function (x) { return x.status_tahap === 'DISETUJUI_LOKET' || x.status_tahap === 'PEMBUATAN_DOKUMEN'; }).length,
             menunggu_ttd: d.dokumen.filter(function (x) { return x.status === 'MENUNGGU_TTD'; }).length,
             revisi: rows.filter(function (x) { return x.status_tahap === 'REVISI'; }).length,
             by_layanan: [
-              { kode: 'SKTM', jumlah: 246 }, { kode: 'IUMK', jumlah: 198 }, { kode: 'KTP', jumlah: 174 }, { kode: 'DOM', jumlah: 142 },
-              { kode: 'LEG', jumlah: 118 }, { kode: 'SKCK', jumlah: 94 }, { kode: 'NKH', jumlah: 72 }, { kode: 'WRS', jumlah: 61 },
-              { kode: 'PND', jumlah: 53 }, { kode: 'BNS', jumlah: 41 }, { kode: 'RMI', jumlah: 29 }, { kode: 'SKU', jumlah: 20 }
+              { kode: 'SKTM', jumlah: Math.round(246 * mult) }, { kode: 'IUMK', jumlah: Math.round(198 * mult) }, { kode: 'KTP', jumlah: Math.round(174 * mult) }, { kode: 'DOM', jumlah: Math.round(142 * mult) },
+              { kode: 'LEG', jumlah: Math.round(118 * mult) }, { kode: 'SKCK', jumlah: Math.round(94 * mult) }, { kode: 'NKH', jumlah: Math.round(72 * mult) }, { kode: 'WRS', jumlah: Math.round(61 * mult) },
+              { kode: 'PND', jumlah: Math.round(53 * mult) }, { kode: 'BNS', jumlah: Math.round(41 * mult) }, { kode: 'RMI', jumlah: Math.round(29 * mult) }, { kode: 'SKU', jumlah: Math.round(20 * mult) }
             ],
             prioritas: rows.filter(function (x) { return x.status_tahap !== 'SELESAI'; })
           });
         }
         if (action === 'admin.audit.list') return resolve(d.logs);
         if (action === 'admin.notif.log') return resolve(d.notifs);
+        if (action === 'admin.notif.kirimUlang') {
+          var nf = d.notifs.find(function (x) { return x.id === p.id; });
+          if (nf) nf.status_kirim = 'TERKIRIM';
+          return resolve({ status_kirim: 'TERKIRIM', message: 'Notifikasi berhasil dikirim ulang.' });
+        }
+        if (action === 'admin.pengaturan.ambil') return resolve(d.pengaturan);
+        if (action === 'admin.pengaturan.simpan') { Object.assign(d.pengaturan, p); return resolve({ message: 'Pengaturan disimpan.' }); }
         if (action === 'admin.users.list') return resolve(d.users);
-        if (action === 'admin.rahasia.status') return resolve({ WA_API_TOKEN: { ada: false, tersamar: '' }, VP_URL: { ada: false, tersamar: '' }, VP_KUNCI: { ada: false, tersamar: '' } });
+        if (action === 'admin.users.simpan') {
+          var uid = p.id || ('USR-' + Math.floor(100 + Math.random() * 900));
+          var uIdx = d.users.findIndex(function (x) { return x.id === uid; });
+          var uObj = { id: uid, nama: p.nama, nip_jabatan: p.nip_jabatan || '', email: p.email, no_wa: p.no_wa || '', role: p.role, aktif: 'YA', last_login: '-' };
+          if (uIdx >= 0) d.users[uIdx] = uObj; else d.users.push(uObj);
+          return resolve({ id: uid, message: 'Pengguna berhasil disimpan.' });
+        }
         if (action === 'layanan.list') return resolve(d.layanan);
+        if (action === 'layanan.simpan') {
+          var li = d.layanan.findIndex(function (x) { return x.id_layanan === p.id_layanan; });
+          if (li >= 0) Object.assign(d.layanan[li], p);
+          return resolve(p);
+        }
+        if (action === 'admin.rahasia.status') return resolve({ WA_API_TOKEN: { ada: false, tersamar: '' }, VP_URL: { ada: false, tersamar: '' }, VP_KUNCI: { ada: false, tersamar: '' } });
         resolve({});
-      }, 100);
+      }, 90);
     });
   }
 
@@ -291,15 +368,12 @@
     window.scrollTo({ top: 0, behavior: 'instant' });
     render();
   }
-  window.addEventListener('hashchange', function () {
-    parseHash(); render();
-  });
+  window.addEventListener('hashchange', function () { parseHash(); render(); });
   function parseHash() {
     var h = location.hash.replace(/^#\/?/, '').split('/');
     STATE.route = h[0] || 'home';
     STATE.param = h[1] ? decodeURIComponent(h[1]) : null;
   }
-
   function logout(silent) {
     STATE.token = ''; STATE.user = null;
     try { sessionStorage.removeItem('gs_token'); sessionStorage.removeItem('gs_user'); } catch (e) {}
@@ -313,97 +387,104 @@
     return (IS_DEMO ? '<div class="demo-strip">Mode Pratinjau Lokal (Data Contoh) — Isi <code>GAS_URL</code> di <code>js/config.js</code> untuk terhubung ke Google Sheets &amp; Drive live.</div>' : '') +
       '<header class="pub-nav"><div class="container pub-nav-inner">' +
       '<div class="brand" data-nav="home"><div class="brand-mark">' + ic('building') + '</div>' +
-      '<div class="brand-text"><strong>GAPURA SUKARESMI</strong><span>Kecamatan Sukaresmi · Kab. Garut</span></div></div>' +
+      '<div class="brand-text"><strong>GAPURA SUKARESMI</strong><span>Kec. Sukaresmi • Kab. Garut</span></div></div>' +
       '<nav class="pub-links" id="pubLinks">' +
       '<a data-nav="home" class="' + (r === 'home' ? 'active' : '') + '">Beranda</a>' +
       '<a data-scroll="katalog">12 Layanan</a>' +
-      '<a data-scroll="panduan">Panduan &amp; Alur</a>' +
+      '<a data-scroll="alur">Alur Layanan</a>' +
       '<a data-nav="lacak" class="' + (r === 'lacak' ? 'active' : '') + '">Lacak Tiket</a>' +
       '<a data-nav="verifikasi" class="' + (r === 'verifikasi' ? 'active' : '') + '">Verifikasi QR</a>' +
+      '<a data-scroll="kontak">Kontak</a>' +
       '</nav>' +
       '<div class="pub-actions">' +
-      '<button class="btn btn-sm btn-outline-light hidden" id="btnInstallPwa">' + ic('download', 'ic-sm') + ' Install App</button>' +
-      '<button class="btn btn-sm btn-outline-light" data-nav="' + (STATE.user ? 'dashboard' : 'login') + '">' + (STATE.user ? 'Panel Internal' : 'Portal Pegawai') + '</button>' +
-      '<button class="btn btn-sm btn-accent" data-scroll="katalog">Ajukan ' + ic('arrowRight', 'ic-sm') + '</button>' +
+      '<button class="btn btn-sm btn-outline hidden" id="btnInstallPwa">' + ic('download', 'ic-sm') + ' Install</button>' +
+      '<button class="btn btn-sm btn-soft" data-nav="lacak">Lacak Tiket</button>' +
+      '<button class="btn btn-sm btn-accent" data-nav="' + (STATE.user ? 'dashboard' : 'login') + '">' + (STATE.user ? 'Panel Internal' : 'Masuk Petugas') + ' ' + ic('arrowRight', 'ic-sm') + '</button>' +
       '<button class="nav-toggle" id="btnMenuMob" aria-label="Menu">' + ic('menu') + '</button>' +
       '</div></div></header>';
   }
 
   function pubFooter() {
-    return '<footer class="footer"><div class="container">' +
+    return '<footer class="footer" id="kontak"><div class="container">' +
       '<div class="footer-grid">' +
       '<div><div class="brand" style="margin-bottom:12px"><div class="brand-mark">' + ic('building') + '</div>' +
-      '<div class="brand-text"><strong style="color:var(--primary)">GAPURA SUKARESMI</strong><span style="color:var(--text-2)">Kecamatan Sukaresmi · Kab. Garut</span></div></div>' +
-      '<p style="font-size:13px;color:var(--text-2);max-width:280px">Portal Pelayanan Publik Digital resmi Pemerintah Kecamatan Sukaresmi, Kabupaten Garut dengan otomasi surat &amp; verifikasi QR eTTD.</p></div>' +
-      '<div><h4>Layanan Populer</h4><ul><li><a data-nav="detail" data-param="LYN-01">SKTM &amp; Bantuan Sosial</a></li><li><a data-nav="detail" data-param="LYN-02">Rekomendasi IUMK</a></li><li><a data-nav="detail" data-param="LYN-03">Pengantar KTP-el &amp; KK</a></li><li><a data-nav="detail" data-param="LYN-06">Legalisasi Dokumen</a></li></ul></div>' +
-      '<div><h4>Akses Portal</h4><ul><li><a data-nav="lacak">Lacak Status Tiket</a></li><li><a data-nav="verifikasi">Verifikasi Dokumen QR</a></li><li><a data-scroll="panduan">Panduan &amp; Video Edukasi</a></li><li><a data-nav="login">Login Staf &amp; Pejabat TTE</a></li></ul></div>' +
-      '<div><h4>Kantor Kecamatan</h4><ul><li style="display:flex;gap:7px">' + ic('mapPin', 'ic-sm') + '<span>Jl. Raya Sukaresmi No. 45, Kab. Garut, Jawa Barat</span></li><li style="display:flex;gap:7px">' + ic('clock', 'ic-sm') + '<span>Senin–Jumat, 08.00–15.30 WIB</span></li></ul></div>' +
+      '<div class="brand-text"><strong>GAPURA SUKARESMI</strong><span>Kecamatan Sukaresmi · Kab. Garut</span></div></div>' +
+      '<p style="font-size:13px;color:var(--text-2);max-width:280px">Portal Pelayanan Publik Digital resmi Pemerintah Kecamatan Sukaresmi, Kabupaten Garut dengan surat otomatis &amp; verifikasi QR eTTD.</p></div>' +
+      '<div><h4>Tautan Cepat</h4><ul><li><a data-nav="home">Beranda</a></li><li><a data-scroll="katalog">12 Jenis Layanan</a></li><li><a data-scroll="alur">Alur 3 Langkah</a></li><li><a data-nav="login">Login Staf &amp; Pejabat</a></li></ul></div>' +
+      '<div><h4>Informasi Layanan</h4><ul><li><a data-nav="detail" data-param="LYN-01">SKTM &amp; Bantuan Sosial</a></li><li><a data-nav="detail" data-param="LYN-02">Rekomendasi IUMK</a></li><li><a data-nav="lacak">Lacak Status Tiket</a></li><li><a data-nav="verifikasi">Verifikasi Pusat QR</a></li></ul></div>' +
+      '<div><h4>Kontak Resmi</h4><ul><li style="display:flex;gap:7px">' + ic('mapPin', 'ic-sm') + '<span>Jl. Raya Sukaresmi No. 45, Kab. Garut, Jawa Barat</span></li><li style="display:flex;gap:7px">' + ic('clock', 'ic-sm') + '<span>Senin–Jumat, 08.00–15.30 WIB</span></li><li style="display:flex;gap:7px">' + ic('mail', 'ic-sm') + '<span>pelayanan@sukaresmi.garutkab.go.id</span></li></ul></div>' +
       '</div>' +
-      '<div class="footer-bottom"><span>&copy; 2026 Kecamatan Sukaresmi, Kabupaten Garut. Seluruh hak dilindungi.</span><span>Didukung Sistem Surat Otomatis gas-doc-engine &amp; QR eTTD</span></div>' +
+      '<div class="footer-bottom"><span>&copy; 2026 Kecamatan Sukaresmi, Kabupaten Garut. Seluruh hak dilindungi.</span><span>Didukung gas-doc-engine &amp; Verifikasi QR eTTD</span></div>' +
       '</div></footer>';
   }
 
-  // ─── 1. BERANDA & KATALOG 12 LAYANAN ──────────────────────────────────────
+  // ─── 1. BERANDA & KATALOG 12 LAYANAN (Stitch v1.1 Complete) ───────────────
   function viewHome() {
     var list = (STATE.katalog && STATE.katalog.layanan) || [];
     var cats = ['Semua', 'Kependudukan', 'Perizinan & Usaha', 'Sosial & Kesejahteraan', 'Umum & Hukum'];
     var filtered = list.filter(function (l) {
       var okCat = STATE.katFilter === 'Semua' || l.kategori === STATE.katFilter;
       var q = STATE.searchSvc.toLowerCase();
-      var okQ = !q || (l.nama_layanan + ' ' + l.deskripsi_singkat + ' ' + l.kode_layanan).toLowerCase().indexOf(q) >= 0;
-      return okCat && okQ;
+      return okCat && (!q || (l.nama_layanan + ' ' + l.deskripsi_singkat + ' ' + l.kode_layanan).toLowerCase().indexOf(q) >= 0);
     });
+    var testiSlice = [0, 1, 2].map(function (i) { return TESTIMONI[(STATE.testiIdx + i) % TESTIMONI.length]; });
 
     return pubNavbar() +
       '<section class="hero"><div class="container hero-grid">' +
       '<div>' +
-      '<div class="hero-eyebrow"><span class="hero-dot"></span> Portal Resmi Pelayanan Publik Digital</div>' +
-      '<h1>Urus Layanan Kecamatan Lebih <span class="hero-accent">Cepat &amp; Pasti</span></h1>' +
-      '<p class="hero-sub">Akses 12 jenis pelayanan publik Kecamatan Sukaresmi dari ponsel tanpa harus login. Pelajari panduan, ajukan daring, surat terbit otomatis &amp; terverifikasi QR eTTD.</p>' +
+      '<div class="hero-eyebrow"><span class="hero-dot"></span> Portal Resmi • Kecamatan Sukaresmi, Kab. Garut</div>' +
+      '<h1>Urus Layanan Lebih Cepat &amp; <span class="hero-accent-gold">Transparan</span></h1>' +
+      '<p class="hero-sub">12 jenis layanan publik Kecamatan Sukaresmi dengan panduan video/PDF, surat terbit otomatis dari data pemohon, tanda tangan PIN pejabat, dan verifikasi QR eTTD.</p>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px">' +
+      '<button class="btn btn-accent btn-lg" data-scroll="katalog">Pilih 12 Layanan ' + ic('arrowRight', 'ic-sm') + '</button>' +
+      '<button class="btn btn-outline btn-lg" data-scroll="panduan">' + ic('play', 'ic-sm') + ' Tonton Panduan</button></div>' +
       '<form class="hero-track" id="heroTrackForm">' + ic('ticket', 'ic-sm') +
-      '<input id="heroTrackInput" type="text" placeholder="Lacak tiket: contoh GS-2026-0042" value="">' +
-      '<button class="btn btn-accent" type="submit">Lacak Tiket ' + ic('search', 'ic-sm') + '</button></form>' +
-      '<div style="display:flex;gap:10px;flex-wrap:wrap">' +
-      '<button class="btn btn-outline" data-scroll="katalog">' + ic('layout', 'ic-sm') + ' Jelajahi 12 Layanan</button>' +
-      '<button class="btn btn-ghost" data-nav="verifikasi">' + ic('qr', 'ic-sm') + ' Verifikasi Dokumen QR</button></div>' +
-      '<div class="hero-meta"><span>' + ic('shieldCheck', 'ic-sm') + ' Notifikasi WA &amp; Email Otomatis</span><span>' + ic('sparkles', 'ic-sm') + ' Surat Otomatis gas-doc-engine</span></div>' +
+      '<input id="heroTrackInput" type="text" placeholder="Lacak tiket cepat: contoh GS-2026-0042">' +
+      '<button class="btn btn-primary btn-sm" type="submit">Lacak ' + ic('search', 'ic-sm') + '</button></form>' +
+      '<div class="hero-meta"><span class="avatar-stack"><i>ES</i><i>AS</i><i>NS</i><i>DR</i></span><span>Melayani 7 Desa Kec. Sukaresmi · Notifikasi WA &amp; Email</span></div>' +
       '</div>' +
       '<div class="mockup-stage">' +
       '<div class="tablet-mock">' +
-      '<div class="tablet-head"><span>Panel Monitoring Layanan — Kec. Sukaresmi</span><span class="badge b-ok" style="padding:2px 8px;font-size:9.5px">Live SLA 98,4%</span></div>' +
-      '<div class="tablet-body"><div class="tablet-side"><span class="act">Dashboard</span><span>Antrean Loket</span><span>Buat Surat (DE)</span><span>Verifikasi TTE</span></div>' +
-      '<div class="tablet-main"><div class="mini-kpis"><div class="mini-kpi"><small>Permohonan</small><b>148</b></div><div class="mini-kpi"><small>Terbit TTE</small><b style="color:var(--ok-text)">112</b></div><div class="mini-kpi"><small>Siap TTD</small><b style="color:var(--info-text)">18</b></div></div>' +
-      '<div class="mini-bars"><div class="mini-bar gold" style="height:88%"></div><div class="mini-bar" style="height:72%"></div><div class="mini-bar" style="height:62%"></div><div class="mini-bar" style="height:54%"></div><div class="mini-bar" style="height:44%"></div><div class="mini-bar" style="height:36%"></div></div></div></div></div>' +
-      '<div class="phone-mock"><div class="phone-top"><span>Lacak Tiket</span><span class="mono">GS-0042</span></div><div class="phone-body"><strong>IUMK Usaha Mikro</strong><div class="phone-ok">' + ic('checkCircle', 'ic-sm') + ' Dokumen Terbit</div><div style="color:var(--text-2);font-size:9.5px">QR &amp; Hash PDF Aktif</div><div class="phone-btn">Unduh PDF Ber-QR</div></div></div>' +
+      '<div class="tablet-head"><span>Dashboard Eksekutif — Kec. Sukaresmi</span><span class="badge b-ok" style="padding:2px 8px;font-size:9.5px">Live SLA 98,4%</span></div>' +
+      '<div class="tablet-body"><div class="tablet-side"><span class="act">Dashboard</span><span>Antrean Loket</span><span>Buat Surat (DE)</span><span>TTD &amp; PIN</span></div>' +
+      '<div class="tablet-main"><div class="mini-kpis"><div class="mini-kpi"><small>Permohonan</small><b>124</b></div><div class="mini-kpi"><small>Terbit TTE</small><b style="color:var(--ok-text)">98</b></div><div class="mini-kpi"><small>Menunggu TTD</small><b style="color:var(--info-text)">18</b></div></div>' +
+      '<div class="mini-bars"><div class="mini-bar gold" style="height:88%"></div><div class="mini-bar" style="height:72%"></div><div class="mini-bar" style="height:64%"></div><div class="mini-bar" style="height:52%"></div><div class="mini-bar" style="height:42%"></div><div class="mini-bar" style="height:34%"></div></div></div></div></div>' +
+      '<div class="phone-mock"><div class="phone-top"><span>Status Tiket</span><span class="mono">GS-0042</span></div><div class="phone-body"><strong>IUMK Usaha Mikro</strong><div class="phone-ok">' + ic('checkCircle', 'ic-sm') + ' Dokumen Terbit</div><div style="color:var(--text-2);font-size:9.5px">QR &amp; Hash SHA-256 Aktif</div><div class="phone-btn">Unduh PDF Ber-QR</div></div></div>' +
       '</div></div></section>' +
 
-      '<section class="section" style="padding-top:34px;padding-bottom:24px"><div class="container"><div class="benefits">' +
-      '<div class="benefit-card"><div class="ic-chip chip-green">' + ic('zap') + '</div><div><h4>Tanpa Login Warga</h4><p>Ajukan &amp; pantau berkas cukup memakai NIK dan nomor tiket.</p></div></div>' +
-      '<div class="benefit-card"><div class="ic-chip chip-green">' + ic('book') + '</div><div><h4>Panduan Lengkap</h4><p>Tersedia video edukasi, preview PDF, dan formulir unduh.</p></div></div>' +
-      '<div class="benefit-card"><div class="ic-chip chip-gold">' + ic('sparkles') + '</div><div><h4>Surat Otomatis (DE)</h4><p>Setelah Approve, surat terisi otomatis dari database pemohon.</p></div></div>' +
-      '<div class="benefit-card"><div class="ic-chip chip-blue">' + ic('qr') + '</div><div><h4>TTD PIN &amp; Verifikasi QR</h4><p>Ditandatangani pejabat dengan PIN 6 digit &amp; cek hash PDF.</p></div></div>' +
+      '<section class="section" style="padding:30px 0 22px"><div class="container"><div class="benefits">' +
+      '<div class="benefit-card"><div class="ic-chip chip-green">' + ic('layout') + '</div><div><h4>12 Layanan Terpadu</h4><p>Semua layanan kecamatan dalam satu portal ramah ponsel.</p></div></div>' +
+      '<div class="benefit-card"><div class="ic-chip chip-gold">' + ic('sparkles') + '</div><div><h4>Surat Otomatis Template</h4><p>Terisi langsung dari data pemohon via gas-doc-engine.</p></div></div>' +
+      '<div class="benefit-card"><div class="ic-chip chip-blue">' + ic('penTool') + '</div><div><h4>TTD Pejabat + QR eTTD</h4><p>Persetujuan PIN 6 digit &amp; cek keaslian hash PDF.</p></div></div>' +
+      '<div class="benefit-card"><div class="ic-chip chip-green">' + ic('message') + '</div><div><h4>Notifikasi WA &amp; Email</h4><p>Kabar status otomatis di setiap tahapan permohonan.</p></div></div>' +
       '</div></div></section>' +
 
-      '<section class="section section-white" id="panduan"><div class="container showcase">' +
+      '<section class="section section-white" id="panduan"><div class="container showcase-3">' +
       '<div class="showcase-photo"><img src="./assets/officer-hero.png" alt="Pelayanan ramah Kecamatan Sukaresmi"></div>' +
-      '<div><span class="badge b-primary">Edukasi &amp; Persyaratan Terpadu</span>' +
-      '<h2>Semua Panduan Layanan dalam <span style="color:var(--primary)">Satu Tempat</span></h2>' +
-      '<p style="color:var(--text-2);font-size:15px">Tidak perlu bolak-balik ke kantor kecamatan hanya untuk menanyakan syarat. Pelajari video, PDF panduan, dan unduh formulir sebelum mengajukan.</p>' +
-      '<div class="showcase-list">' +
-      '<div class="showcase-item">' + ic('video', 'ic-sm') + ' Video Edukasi Alur</div>' +
-      '<div class="showcase-item">' + ic('fileText', 'ic-sm') + ' Preview PDF Panduan</div>' +
-      '<div class="showcase-item">' + ic('listChecks', 'ic-sm') + ' Checklist Wajib &amp; Opsional</div>' +
-      '<div class="showcase-item">' + ic('route', 'ic-sm') + ' Roadmap &amp; Estimasi SLA</div>' +
-      '</div><button class="btn btn-primary btn-lg" data-scroll="katalog">Lihat Katalog 12 Layanan ' + ic('arrowRight', 'ic-sm') + '</button></div></div></section>' +
+      '<div><span class="badge b-primary">Edukasi Terpadu</span>' +
+      '<h2 style="font-size:clamp(24px,3vw,32px);margin:12px 0">Semua Panduan dalam <span style="color:var(--primary)">Satu Portal</span></h2>' +
+      '<p style="color:var(--text-2);font-size:14.5px">Pelajari prosedur lengkap sebelum mengunggah berkas sehingga permohonan langsung disetujui tanpa revisi berulang.</p>' +
+      '<div class="showcase-list" style="grid-template-columns:1fr;margin:16px 0 20px">' +
+      '<div class="showcase-item">' + ic('checkCircle', 'ic-sm') + ' Video Pembelajaran Interaktif</div>' +
+      '<div class="showcase-item">' + ic('checkCircle', 'ic-sm') + ' Preview PDF Panduan Resmi</div>' +
+      '<div class="showcase-item">' + ic('checkCircle', 'ic-sm') + ' Unduh Formulir Persyaratan</div>' +
+      '<div class="showcase-item">' + ic('checkCircle', 'ic-sm') + ' Roadmap Alur &amp; Estimasi SLA</div></div>' +
+      '<button class="btn btn-accent" data-scroll="katalog">Jelajahi Layanan ' + ic('arrowRight', 'ic-sm') + '</button></div>' +
+      '<div class="tile-2x2">' +
+      '<div class="tile-3d"><div class="ic-chip chip-gold">' + ic('video') + '</div><b>Video</b><small>Tutorial Alur</small></div>' +
+      '<div class="tile-3d"><div class="ic-chip chip-blue">' + ic('fileText') + '</div><b>PDF</b><small>Preview Resmi</small></div>' +
+      '<div class="tile-3d"><div class="ic-chip chip-green">' + ic('download') + '</div><b>Formulir</b><small>Siap Unduh</small></div>' +
+      '<div class="tile-3d"><div class="ic-chip chip-red">' + ic('route') + '</div><b>Roadmap</b><small>6 Tahap SLA</small></div>' +
+      '</div></div></section>' +
 
       '<section class="section" style="padding:22px 0"><div class="container"><div class="stat-bar">' +
-      '<div><b>12</b><span>Layanan Publik</span></div><div><b>7 Desa</b><span>Wilayah Kec. Sukaresmi</span></div>' +
-      '<div><b>98,4%</b><span>Kepatuhan SLA</span></div><div><b>1–2 Hari</b><span>Rata-rata Selesai</span></div>' +
+      '<div><b>12</b><span>Jenis Layanan</span></div><div><b>Otomatis</b><span>Terbit Surat DE</span></div>' +
+      '<div><b>24/7</b><span>Akses Portal</span></div><div><b>QR + Hash</b><span>Verifikasi Keaslian</span></div>' +
       '</div></div></section>' +
 
       '<section class="section" id="katalog"><div class="container">' +
       '<div class="section-head"><div><span class="badge b-gold" style="margin-bottom:8px">Katalog Resmi Kecamatan</span>' +
-      '<h2>12 Jenis Pelayanan Publik</h2><p>Pilih layanan untuk melihat video edukasi, panduan PDF, unduh formulir, atau langsung mengajukan permohonan.</p></div>' +
+      '<h2>12 Jenis Pelayanan Publik</h2><p>Pilih layanan untuk mempelajari panduan lengkap, mengunduh formulir, atau mengajukan permohonan daring.</p></div>' +
       '<div class="search-box">' + ic('search', 'ic-sm') + '<input id="svcSearch" type="text" placeholder="Cari layanan (mis. SKTM, IUMK)..." value="' + esc(STATE.searchSvc) + '"></div></div>' +
       '<div class="filter-row"><div class="pill-tabs">' +
       cats.map(function (c) { return '<button class="pill-tab ' + (STATE.katFilter === c ? 'active' : '') + '" data-cat="' + esc(c) + '">' + esc(c) + (c === 'Semua' ? ' (' + list.length + ')' : '') + '</button>'; }).join('') +
@@ -411,19 +492,42 @@
       (filtered.length ? '<div class="svc-grid">' + filtered.map(function (l) {
         return '<article class="svc-card" data-nav="detail" data-param="' + esc(l.id_layanan) + '">' +
           '<div><div class="svc-top"><div class="ic-chip chip-green">' + ic(l.icon || 'fileText') + '</div>' +
-          '<span class="badge ' + (l.estimasi_sla_jam <= 24 ? 'b-ok' : 'b-warn') + '">SLA ' + (l.estimasi_sla_jam < 24 ? l.estimasi_sla_jam + ' Jam' : Math.round(l.estimasi_sla_jam / 24) + ' Hari') + '</span></div>' +
-          '<h3>' + esc(l.nama_layanan) + '</h3><p>' + esc(l.deskripsi_singkat) + '</p></div>' +
-          '<div class="svc-foot"><span class="svc-cat">' + esc(l.kategori) + '</span><span class="svc-cta">Detail &amp; Ajukan ' + ic('arrowRight', 'ic-sm') + '</span></div></article>';
+          '<div style="display:flex;gap:5px"><span class="badge b-ok">Aktif</span><span class="badge ' + (l.estimasi_sla_jam <= 24 ? 'b-primary' : 'b-warn') + '">SLA ' + (l.estimasi_sla_jam < 24 ? l.estimasi_sla_jam + 'j' : Math.round(l.estimasi_sla_jam / 24) + 'h') + '</span></div></div>' +
+          '<h3>' + esc(l.nama_layanan) + '</h3><p>' + esc(l.deskripsi_singkat) + '</p>' +
+          '<div style="font-size:11px;color:var(--text-2);margin-bottom:10px">Video • PDF • Form • Surat Otomatis</div></div>' +
+          '<div class="svc-foot"><span class="svc-cat">' + esc(l.kategori) + '</span><span class="svc-cta">Pelajari &amp; Ajukan ' + ic('arrowRight', 'ic-sm') + '</span></div></article>';
       }).join('') + '</div>' :
-      '<div class="card empty-state"><div class="empty-ic">' + ic('search') + '</div><h3>Layanan tidak ditemukan</h3><p style="margin:6px 0 14px">Coba gunakan kata kunci lain atau tampilkan semua kategori.</p><button class="btn btn-outline" id="btnResetSvc">Reset Pencarian</button></div>') +
+      '<div class="card empty-state"><div class="empty-ic">' + ic('search') + '</div><h3>Layanan tidak ditemukan</h3><p style="margin:6px 0 14px">Layanan tidak ditemukan untuk kata kunci tersebut.</p><button class="btn btn-outline" id="btnResetSvc">Reset Pencarian</button></div>') +
       '</div></section>' +
 
-      '<section class="section" style="padding-top:10px"><div class="container"><div class="cta-banner">' +
-      '<div><h2>' + ic('shieldCheck', 'ic-lg') + ' Verifikasi Keaslian Dokumen Hasil TTE</h2>' +
-      '<p>Pindai kode QR pada dokumen PDF resmi atau cek hash SHA-256 berkas Anda untuk memastikan keabsahan surat dari Kecamatan Sukaresmi.</p></div>' +
-      '<button class="btn btn-accent btn-lg" data-nav="verifikasi">' + ic('qr', 'ic-sm') + ' Cek Keaslian QR</button>' +
+      '<section class="section section-white"><div class="container">' +
+      '<div class="section-head"><div><span class="badge b-primary" style="margin-bottom:8px">Testimoni Warga</span><h2>Apa Kata Warga Sukaresmi</h2></div>' +
+      '<div style="display:flex;gap:8px"><button class="testi-arrow" id="btnTestiPrev" aria-label="Sebelumnya">' + ic('arrowLeft', 'ic-sm') + '</button><button class="testi-arrow" id="btnTestiNext" aria-label="Berikutnya">' + ic('arrowRight', 'ic-sm') + '</button></div></div>' +
+      '<div class="testi-grid">' + testiSlice.map(function (t) {
+        var ini = t.nama.split(' ').slice(0, 2).map(function (w) { return w[0]; }).join('');
+        return '<div class="testi-card"><span class="testi-quote">&ldquo;</span><p style="font-size:13.5px;color:var(--text);line-height:1.6">&ldquo;' + esc(t.teks) + '&rdquo;</p>' +
+          '<div class="testi-stars">&#9733;&#9733;&#9733;&#9733;&#9733;</div>' +
+          '<div class="testi-head"><div class="avatar">' + esc(ini) + '</div><div><strong style="font-size:13.5px">' + esc(t.nama) + '</strong><div style="font-size:12px;color:var(--text-2)">' + esc(t.desa) + '</div></div></div></div>';
+      }).join('') + '</div></div></section>' +
+
+      '<section class="section" id="alur"><div class="container">' +
+      '<div style="text-align:center;margin-bottom:28px"><span class="badge b-gold" style="margin-bottom:8px">Alur Mudah</span><h2 style="font-size:clamp(24px,3vw,30px)">3 Langkah Urus Layanan</h2></div>' +
+      '<div class="flow3-grid">' +
+      '<div class="flow3-card"><div><span class="badge b-muted">Langkah 1</span><h3 style="margin:10px 0 4px">Pelajari &amp; Ajukan Online</h3><p style="font-size:13px;color:var(--text-2)">Siapkan dokumen dari rumah lewat panduan terpadu.</p>' +
+      '<ul class="flow3-list"><li>' + ic('checkCircle', 'ic-sm') + ' Tonton video &amp; preview PDF panduan</li><li>' + ic('checkCircle', 'ic-sm') + ' Unduh formulir persyaratan resmi</li><li>' + ic('checkCircle', 'ic-sm') + ' Isi form 3 langkah &amp; unggah berkas</li></ul></div>' +
+      '<button class="btn btn-outline" style="width:100%" data-scroll="katalog">Lihat Panduan</button></div>' +
+      '<div class="flow3-card hl"><span class="flow3-pill">Paling Mudah</span><div><span class="badge b-primary">Langkah 2</span><h3 style="margin:10px 0 4px">Disetujui &amp; Dibuatkan Surat</h3><p style="font-size:13px;color:var(--text-2)">Otomatisasi penuh dengan gas-doc-engine &amp; TTD PIN.</p>' +
+      '<ul class="flow3-list"><li>' + ic('checkCircle', 'ic-sm') + ' Loket memeriksa &amp; Approve berkas</li><li>' + ic('checkCircle', 'ic-sm') + ' Surat terisi otomatis dari data pemohon</li><li>' + ic('checkCircle', 'ic-sm') + ' Tanda tangan pejabat dengan PIN 6 digit</li></ul></div>' +
+      '<button class="btn btn-accent" style="width:100%" data-scroll="katalog">Ajukan Sekarang ' + ic('arrowRight', 'ic-sm') + '</button></div>' +
+      '<div class="flow3-card"><div><span class="badge b-muted">Langkah 3</span><h3 style="margin:10px 0 4px">Unduh Hasil &amp; Cek QR</h3><p style="font-size:13px;color:var(--text-2)">Dokumen resmi langsung terkirim ke warga.</p>' +
+      '<ul class="flow3-list"><li>' + ic('checkCircle', 'ic-sm') + ' Notifikasi otomatis via WA &amp; Email</li><li>' + ic('checkCircle', 'ic-sm') + ' Unduh hasil PDF / DOCX / XLSX / PNG</li><li>' + ic('checkCircle', 'ic-sm') + ' Cek QR &amp; hash SHA-256 di Verifikasi Pusat</li></ul></div>' +
+      '<button class="btn btn-outline" style="width:100%" data-nav="lacak">Lacak &amp; Cek QR</button></div>' +
       '</div></div></section>' +
-      pubFooter();
+
+      '<section class="section" style="padding-top:10px"><div class="container"><div class="cta-banner">' +
+      '<div><h2>Siap Mengurus Layanan Tanpa Antre?</h2><p>Pilih 1 dari 12 jenis pelayanan publik Kecamatan Sukaresmi, ajukan dari ponsel, dan pantau hingga dokumen resmi terbit ber-QR eTTD.</p></div>' +
+      '<button class="btn btn-accent btn-lg" data-scroll="katalog">Mulai Ajukan ' + ic('arrowRight', 'ic-sm') + '</button>' +
+      '</div></div></section>' + pubFooter();
   }
 
   // ─── 2. DETAIL LAYANAN ────────────────────────────────────────────────────
@@ -433,42 +537,40 @@
     if (!l) return pubNavbar() + '<div class="container section"><div class="card empty-state">Layanan tidak ditemukan.</div></div>' + pubFooter();
     return pubNavbar() +
       '<section class="section"><div class="container">' +
-      '<div style="margin-bottom:18px"><button class="btn btn-sm btn-outline" data-nav="home">' + ic('arrowLeft', 'ic-sm') + ' Kembali ke 12 Layanan</button></div>' +
+      '<div style="margin-bottom:16px"><button class="btn btn-sm btn-outline" data-nav="home">' + ic('arrowLeft', 'ic-sm') + ' Kembali ke 12 Layanan</button></div>' +
       '<div class="detail-grid">' +
       '<div style="display:flex;flex-direction:column;gap:18px">' +
-      '<div class="card"><span class="badge b-primary" style="margin-bottom:8px">' + esc(l.kategori) + '</span> <span class="badge b-ok">Aktif</span>' +
+      '<div class="card"><span class="badge b-primary" style="margin-bottom:8px">' + esc(l.kategori) + '</span> <span class="badge b-ok">Aktif</span> <span class="badge b-gold">SLA ' + esc(l.estimasi_sla_jam) + ' Jam</span>' +
       '<h1 style="font-size:28px;margin:8px 0 6px">' + esc(l.nama_layanan) + '</h1><p style="color:var(--text-2)">' + esc(l.deskripsi_singkat) + '</p></div>' +
       '<div class="card"><h3 style="margin-bottom:12px;display:flex;align-items:center;gap:8px">' + ic('video', 'ic-sm') + ' Video Pembelajaran Alur</h3>' +
       (l.link_video_edukasi ? '<div class="video-box"><iframe src="' + esc(l.link_video_edukasi) + '" allowfullscreen title="Video Panduan"></iframe></div>' :
-      '<div class="video-box"><div>' + ic('play', 'ic-lg') + '<p style="margin-top:8px;font-size:13.5px;opacity:.9">Video pembelajaran untuk layanan ini sedang disiapkan oleh Tim Kecamatan Sukaresmi.</p></div></div>') +
-      '</div>' +
-      '<div class="card"><h3 style="margin-bottom:12px;display:flex;align-items:center;gap:8px">' + ic('fileText', 'ic-sm') + ' Preview PDF Panduan Resmi</h3>' +
-      '<div class="pdf-preview">' + ic('fileText', 'ic-lg') + '<strong>Panduan_Resmi_' + esc(l.kode_layanan) + '.pdf</strong><small style="color:var(--text-2)">Tautan preview otomatis membaca file Drive ID yang diunggah Admin.</small><button class="btn btn-sm btn-outline" onclick="window.print()">Buka / Cetak Panduan</button></div></div>' +
-      '<div class="card"><h3 style="margin-bottom:12px;display:flex;align-items:center;gap:8px">' + ic('listChecks', 'ic-sm') + ' Daftar Persyaratan</h3>' +
+      '<div class="video-box"><div>' + ic('play', 'ic-lg') + '<p style="margin-top:8px;font-size:13.5px;opacity:.9">Video pembelajaran sedang disiapkan oleh Tim Kecamatan Sukaresmi.</p></div></div>') + '</div>' +
+      '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px;flex-wrap:wrap"><h3 style="display:flex;align-items:center;gap:8px">' + ic('fileText', 'ic-sm') + ' Preview PDF Panduan Resmi</h3><button class="btn btn-sm btn-outline" onclick="window.print()">Buka Layar Penuh</button></div>' +
+      '<div class="pdf-preview">' + ic('fileText', 'ic-lg') + '<strong>Panduan_Resmi_' + esc(l.kode_layanan) + '.pdf</strong><small style="color:var(--text-2)">Preview otomatis terhubung ke file Drive ID panduan yang diunggah Admin.</small></div></div>' +
+      '<div class="card"><h3 style="margin-bottom:12px;display:flex;align-items:center;gap:8px">' + ic('listChecks', 'ic-sm') + ' Checklist Persyaratan</h3>' +
       '<div style="display:flex;flex-direction:column;gap:10px">' +
       (l.persyaratan || []).map(function (sy, idx) {
         return '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;background:var(--bg);border-radius:10px;border:1px solid var(--border);gap:10px">' +
           '<span style="font-size:13.5px;font-weight:500"><b>' + (idx + 1) + '.</b> ' + esc(sy.nama) + '</span>' +
           '<span class="badge ' + (sy.wajib ? 'b-err' : 'b-muted') + '">' + (sy.wajib ? 'Wajib' : 'Opsional') + '</span></div>';
       }).join('') + '</div></div>' +
-      '<div class="card"><h3 style="margin-bottom:14px;display:flex;align-items:center;gap:8px">' + ic('route', 'ic-sm') + ' Roadmap Alur Layanan (v1.1)</h3>' +
+      '<div class="card"><h3 style="margin-bottom:14px;display:flex;align-items:center;gap:8px">' + ic('route', 'ic-sm') + ' Roadmap Alur Layanan (6 Tahap)</h3>' +
       '<div class="timeline">' + (l.roadmap || []).map(function (rm) {
         return '<div class="tl-item"><div class="tl-dot" style="background:var(--primary);color:#fff">' + rm.urutan + '</div>' +
           '<div class="tl-content"><div class="tl-head"><strong>' + esc(rm.judul_tahap) + '</strong><span>' + esc(rm.estimasi_durasi) + ' · ' + esc(rm.penanggung_jawab) + '</span></div>' +
           '<div class="tl-note">' + esc(rm.deskripsi_tahap) + '</div></div></div>';
       }).join('') + '</div></div></div>' +
-
       '<aside class="sticky-box"><div class="card card-hl">' +
-      '<span class="badge b-gold" style="margin-bottom:10px">SLA: ' + esc(l.estimasi_sla_jam) + ' Jam Kerja</span>' +
+      '<span class="badge b-gold" style="margin-bottom:10px">Template DE: ' + (l.ada_template_de ? 'Aktif' : 'Belum') + '</span>' +
       '<h3 style="font-size:18px;margin-bottom:6px">Siap Mengajukan?</h3>' +
-      '<p style="font-size:13px;color:var(--text-2);margin-bottom:16px">Setelah berkas di-Approve loket, surat dibuat otomatis oleh <b>gas-doc-engine</b> dan ditandatangani pejabat ber-PIN.</p>' +
+      '<p style="font-size:13px;color:var(--text-2);margin-bottom:16px">Setelah berkas di-Approve loket, surat dibuat otomatis oleh <b>gas-doc-engine</b> dan ditandatangani pejabat ber-PIN 6 digit.</p>' +
       '<div style="display:flex;flex-direction:column;gap:10px">' +
       '<button class="btn btn-accent btn-lg" style="width:100%" data-nav="ajukan" data-param="' + esc(l.id_layanan) + '">Ajukan Layanan Ini ' + ic('arrowRight', 'ic-sm') + '</button>' +
-      '<button class="btn btn-outline" style="width:100%" id="btnUnduhForm">' + ic('download', 'ic-sm') + ' Unduh Formulir Persyaratan</button>' +
-      '</div><div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);font-size:12px;color:var(--text-2);display:flex;flex-direction:column;gap:6px">' +
+      '<button class="btn btn-outline" style="width:100%" id="btnUnduhForm">' + ic('download', 'ic-sm') + ' Unduh Formulir Persyaratan (.PDF)</button></div>' +
+      '<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);font-size:12px;color:var(--text-2);display:flex;flex-direction:column;gap:6px">' +
       '<span>' + ic('message', 'ic-sm') + ' Update status otomatis ke WhatsApp</span>' +
-      '<span>' + ic('mail', 'ic-sm') + ' Tautan unduh hasil dikirim ke Email</span>' +
-      '</div></div></aside></div></div></section>' + pubFooter();
+      '<span>' + ic('mail', 'ic-sm') + ' Tautan unduh hasil dikirim ke Email</span></div></div></aside>' +
+      '</div></div></section>' + pubFooter();
   }
 
   // ─── 3. FORMULIR PENGAJUAN ONLINE ─────────────────────────────────────────
@@ -478,30 +580,28 @@
     return pubNavbar() +
       '<section class="section"><div class="container" style="max-width:780px">' +
       '<button class="btn btn-sm btn-outline" style="margin-bottom:14px" data-nav="detail" data-param="' + esc(l.id_layanan) + '">' + ic('arrowLeft', 'ic-sm') + ' Kembali ke Detail</button>' +
-      '<div class="stepper"><div class="step active"><span class="num">1</span> Data Pemohon</div><div class="step active"><span class="num">2</span> Unggah Berkas</div><div class="step"><span class="num">3</span> Terima Nomor Tiket</div></div>' +
+      '<div class="stepper"><div class="step active"><span class="num">1</span> Data Pemohon</div><div class="step active"><span class="num">2</span> Unggah Berkas</div><div class="step"><span class="num">3</span> Konfirmasi &amp; Kirim</div></div>' +
       '<form class="card" id="formAjukan" data-id="' + esc(l.id_layanan) + '">' +
       '<span class="badge b-primary" style="margin-bottom:8px">' + esc(l.kode_layanan) + '</span>' +
       '<h1 style="font-size:24px;margin-bottom:4px">Pengajuan: ' + esc(l.nama_layanan) + '</h1>' +
-      '<p style="font-size:13.5px;color:var(--text-2);margin-bottom:20px">Data yang Anda isi menjadi dasar otomatis pembuatan surat resmi oleh Kecamatan Sukaresmi.</p>' +
+      '<p style="font-size:13.5px;color:var(--text-2);margin-bottom:20px">Data ini otomatis menjadi dasar pembuatan surat resmi melalui <b>gas-doc-engine</b>.</p>' +
       '<div class="form-grid">' +
       '<div class="form-group"><label>NIK (16 Digit) <span class="req">*</span></label><input class="input mono" name="nik" maxlength="16" placeholder="320519xxxxxxxxxx" required></div>' +
       '<div class="form-group"><label>Nama Lengkap (Sesuai KTP) <span class="req">*</span></label><input class="input" name="nama_pemohon" placeholder="Nama lengkap pemohon" required></div>' +
       '<div class="form-group"><label>Nomor WhatsApp Aktif <span class="req">*</span></label><input class="input" name="no_wa" placeholder="0812xxxxxxxx" required></div>' +
-      '<div class="form-group"><label>Email Aktif</label><input class="input" type="email" name="email" placeholder="nama@email.com"></div>' +
-      '</div>' +
+      '<div class="form-group"><label>Email Aktif</label><input class="input" type="email" name="email" placeholder="nama@email.com"></div></div>' +
       '<div class="form-group"><label>Alamat / Desa <span class="req">*</span></label><input class="input" name="alamat_desa" placeholder="Kp. ..., RT/RW, Desa ..., Kec. Sukaresmi" required></div>' +
       '<div class="form-group"><label>Catatan / Keperluan</label><textarea class="textarea" name="catatan_pemohon" rows="3" placeholder="Tuliskan keperluan singkat pengajuan..."></textarea></div>' +
-      '<div class="form-group"><label>Unggah Berkas Persyaratan (PDF/JPG/PNG maks. 5 MB/file)</label>' +
-      '<label class="dropzone">' + ic('upload', 'ic-lg') + '<div><strong>Klik untuk memilih berkas lampiran</strong></div><small id="fileCountInfo">Belum ada berkas dipilih (opsional pada mode uji).</small>' +
+      '<div class="form-group"><label>Unggah Berkas Persyaratan (PDF, JPG, PNG maks. 5 MB/file)</label>' +
+      '<label class="dropzone">' + ic('upload', 'ic-lg') + '<div><strong>Seret berkas ke sini atau klik untuk memilih file</strong></div><small id="fileCountInfo">Belum ada berkas dipilih.</small>' +
       '<input id="inputBerkas" type="file" multiple accept=".pdf,.jpg,.jpeg,.png" class="hidden"></label></div>' +
       '<div class="alert-box alert-info" style="margin-bottom:18px">' + ic('bell', 'ic-sm') + '<span>Dengan mengirim permohonan, Anda menyetujui pengiriman update status otomatis via WhatsApp dan Email.</span></div>' +
       '<div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap">' +
       '<button type="button" class="btn btn-outline" data-nav="home">Batal</button>' +
-      '<button type="submit" class="btn btn-primary btn-lg" id="btnSubmitAjukan">Kirim Permohonan ' + ic('arrowRight', 'ic-sm') + '</button>' +
-      '</div></form></div></section>' + pubFooter();
+      '<button type="submit" class="btn btn-primary btn-lg" id="btnSubmitAjukan">Kirim Permohonan ' + ic('arrowRight', 'ic-sm') + '</button></div></form></div></section>' + pubFooter();
   }
 
-  // ─── 4. LACAK TIKET & HASIL ───────────────────────────────────────────────
+  // ─── 4. LACAK TIKET & UNDUH MULTI-FORMAT ──────────────────────────────────
   function viewLacak(tiketPrefill) {
     return pubNavbar() +
       '<section class="section"><div class="container" style="max-width:960px">' +
@@ -510,34 +610,39 @@
       '<p style="color:var(--text-2);margin-top:4px">Pantau progres real-time mulai dari verifikasi, pembuatan surat otomatis, hingga dokumen terbit ber-QR eTTD.</p></div>' +
       '<form class="card" id="formLacak" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px">' +
       '<input class="input mono" id="inputTiketLacak" style="flex:1;min-width:220px" placeholder="Masukkan Nomor Tiket (cth. GS-2026-0042)" value="' + esc(tiketPrefill || 'GS-2026-0042') + '">' +
-      '<button class="btn btn-accent" type="submit">Cek Status ' + ic('search', 'ic-sm') + '</button></form>' +
+      '<button class="btn btn-primary" type="submit">Cek Status ' + ic('search', 'ic-sm') + '</button></form>' +
       (IS_DEMO ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px;font-size:12px;align-items:center"><span style="color:var(--text-2)">Contoh cepat:</span>' +
       '<button class="pill-tab" data-quick-tiket="GS-2026-0042">GS-2026-0042 (Selesai)</button>' +
-      '<button class="pill-tab" data-quick-tiket="GS-2026-0043">GS-2026-0043 (Siap Buat Surat)</button>' +
+      '<button class="pill-tab" data-quick-tiket="GS-2026-0043">GS-2026-0043 (Siap Surat)</button>' +
       '<button class="pill-tab" data-quick-tiket="GS-2026-0039">GS-2026-0039 (Revisi)</button></div>' : '') +
-      '<div id="hasilLacak"></div></div></section>' + pubFooter();
+      '<div id="hasilLacak">' + skelTable(3) + '</div></div></section>' + pubFooter();
   }
 
   function renderHasilLacak(d) {
-    var box = $('hasilLacak');
-    if (!box) return;
+    var box = $('hasilLacak'); if (!box) return;
     if (!d) {
-      box.innerHTML = '<div class="card empty-state"><div class="empty-ic">' + ic('search') + '</div><p>Masukkan nomor tiket Anda untuk menampilkan riwayat proses.</p></div>';
+      box.innerHTML = '<div class="card empty-state"><div class="empty-ic">' + ic('search') + '</div><p>Nomor tiket belum dimasukkan atau tidak ditemukan.</p><button class="btn btn-outline" style="margin-top:12px" data-scroll="katalog">Ajukan Layanan Baru</button></div>';
       return;
     }
-    var doneCard = '';
+    var actionHtml = '';
     if (d.status_tahap === 'SELESAI') {
-      doneCard = '<div class="alert-box alert-ok" style="justify-content:space-between;flex-wrap:wrap;align-items:center;margin-top:14px">' +
-        '<div><strong>Dokumen Resmi Telah Terbit (' + esc(d.nomor_surat || 'TERBIT') + ')</strong><br><small>Dilindungi QR eTTD &amp; Hash SHA-256.</small></div>' +
-        '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm btn-primary" id="btnSimUnduh">' + ic('download', 'ic-sm') + ' Unduh PDF</button>' +
-        '<button class="btn btn-sm btn-outline" data-nav="verifikasi" data-param="' + esc(d.kode_verifikasi) + '">' + ic('qr', 'ic-sm') + ' Verifikasi QR</button></div></div>';
+      var files = d.berkas_hasil || [{ format: 'pdf', nama: 'hasil.pdf' }];
+      var extraBtns = files.filter(function (f) { return f.format !== 'pdf'; }).map(function (f) {
+        return '<button class="btn btn-sm btn-outline" data-dl-fmt="' + esc(f.format.toUpperCase()) + '">' + esc(f.format.toUpperCase()) + '</button>';
+      }).join('');
+      actionHtml = '<div class="alert-box alert-ok" style="justify-content:space-between;flex-wrap:wrap;align-items:center;margin-top:14px">' +
+        '<div><strong>Dokumen Hasil Telah Terbit (' + esc(d.nomor_surat || 'TERBIT') + ')</strong><br><small>Dilindungi QR eTTD &amp; Hash SHA-256.</small></div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm btn-accent" data-dl-fmt="PDF">' + ic('download', 'ic-sm') + ' Unduh PDF</button>' + extraBtns +
+        '<button class="btn btn-sm btn-outline" data-nav="verifikasi" data-param="' + esc(d.kode_verifikasi) + '">' + ic('qr', 'ic-sm') + ' Buka Verifikasi Pusat</button></div></div>';
     } else if (d.status_tahap === 'REVISI') {
-      doneCard = '<div class="alert-box alert-err" style="margin-top:14px">' + ic('alert', 'ic-sm') + '<div><strong>Perlu Perbaikan Berkas:</strong> ' + esc(d.catatan_petugas) + '</div></div>';
+      actionHtml = '<div class="alert-box alert-err" style="justify-content:space-between;flex-wrap:wrap;align-items:center;margin-top:14px">' +
+        '<div><strong>Perlu Perbaikan Berkas:</strong> ' + esc(d.catatan_petugas) + '</div>' +
+        '<button class="btn btn-sm btn-danger" id="btnReuploadRevisi" data-tiket="' + esc(d.no_tiket) + '">Perbaiki &amp; Unggah Ulang</button></div>';
     }
     box.innerHTML = '<div class="detail-grid">' +
       '<div style="display:flex;flex-direction:column;gap:16px">' +
       '<div class="card"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center"><span class="mono" style="font-weight:700">' + esc(d.no_tiket) + '</span>' + badge(d.status_tahap) + '</div>' +
-      '<h2 style="margin-top:8px;font-size:21px">' + esc(d.nama_layanan) + '</h2>' + doneCard + '</div>' +
+      '<h2 style="margin-top:8px;font-size:21px">' + esc(d.nama_layanan) + '</h2>' + actionHtml + '</div>' +
       '<div class="card"><h3 style="margin-bottom:14px">Riwayat Status Permohonan</h3><div class="timeline">' +
       (d.logs || []).map(function (lg) {
         return '<div class="tl-item"><div class="tl-dot" style="background:var(--primary-soft);color:var(--primary)">' + ic('check', 'ic-sm') + '</div>' +
@@ -554,18 +659,35 @@
       ((d.notifs || []).length ? d.notifs.map(function (n) {
         return '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border:1px solid var(--border);border-radius:10px;margin-bottom:8px;font-size:12.5px">' +
           '<div><b>' + esc(n.kanal) + '</b><div style="color:var(--text-2);font-size:11.5px">' + esc(n.tujuan) + '</div></div>' + badge(n.status) + '</div>';
-      }).join('') : '<small style="color:var(--text-2)">Belum ada log notifikasi.</small>') +
-      '</div></div></div>';
+      }).join('') : '<small style="color:var(--text-2)">Belum ada log notifikasi.</small>') + '</div></div></div>';
+    var ru = $('btnReuploadRevisi');
+    if (ru) ru.onclick = function () { openRevisiModal(d.no_tiket); };
   }
 
-  // ─── 5. VERIFIKASI QR & CEK HASH PDF SHA-256 ──────────────────────────────
+  function openRevisiModal(noTiket) {
+    $('modalRoot').innerHTML = '<div class="overlay" id="modalBg"><form class="modal" id="formRevisiUpload">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3>Perbaiki &amp; Unggah Ulang Berkas</h3><button type="button" class="btn btn-sm btn-ghost" id="btnCloseModal">' + ic('x') + '</button></div>' +
+      '<p style="font-size:13px;color:var(--text-2);margin-bottom:12px">Tiket <b class="mono">' + esc(noTiket) + '</b>. Unggah berkas perbaikan agar petugas loket memeriksa ulang.</p>' +
+      '<label class="dropzone" style="margin-bottom:14px">' + ic('upload', 'ic-lg') + '<div><strong>Pilih berkas perbaikan (.PDF/.JPG/.PNG)</strong></div><input type="file" multiple accept=".pdf,.jpg,.jpeg,.png" class="hidden"></label>' +
+      '<div class="form-group"><label>Catatan Perbaikan</label><textarea class="textarea" id="revNote" rows="2" placeholder="Sudah melampirkan foto KTP jelas dan pengantar desa berstempel."></textarea></div>' +
+      '<div style="display:flex;justify-content:flex-end;gap:10px"><button type="button" class="btn btn-outline" id="btnCancelRev">Batal</button><button class="btn btn-primary" type="submit">Kirim Perbaikan</button></div></form></div>';
+    $('btnCloseModal').onclick = $('btnCancelRev').onclick = closeModal;
+    $('modalBg').onclick = function (e) { if (e.target.id === 'modalBg') closeModal(); };
+    $('formRevisiUpload').onsubmit = function (e) {
+      e.preventDefault();
+      closeModal();
+      toast('Perbaikan berkas untuk ' + noTiket + ' dikirim ke Petugas Loket.', 'ok');
+    };
+  }
+
+  // ─── 5. VERIFIKASI PUSAT QR & HASH SHA-256 ────────────────────────────────
   function viewVerifikasi(kodePrefill) {
     return pubNavbar() +
-      '<section class="section"><div class="container" style="max-width:620px">' +
+      '<section class="section"><div class="container" style="max-width:600px">' +
       '<div class="card" style="text-align:center;margin-bottom:18px">' +
       '<div class="empty-ic" style="background:var(--primary-soft)">' + ic('qr', 'ic-lg') + '</div>' +
-      '<h1 style="font-size:26px;margin-bottom:6px">Verifikasi Keaslian Dokumen</h1>' +
-      '<p style="color:var(--text-2);font-size:14px;margin-bottom:16px">Masukkan kode QR pada dokumen resmi Kecamatan Sukaresmi untuk mengecek status SAH / DITARIK dan daftar penanda tangan.</p>' +
+      '<h1 style="font-size:26px;margin-bottom:6px">Verifikasi Pusat Dokumen QR</h1>' +
+      '<p style="color:var(--text-2);font-size:14px;margin-bottom:16px">Pindai kode QR pada dokumen resmi Kecamatan Sukaresmi untuk mengecek status SAH / DITARIK dan integritas SHA-256 PDF.</p>' +
       '<form id="formVerif" style="display:flex;gap:8px;flex-wrap:wrap">' +
       '<input class="input mono" id="inputKodeVerif" style="flex:1;min-width:200px" placeholder="GSKR2026A8F91C4B7E2D" value="' + esc(kodePrefill || 'GSKR2026A8F91C4B7E2D') + '">' +
       '<button class="btn btn-primary" type="submit">Cek Keaslian</button></form></div>' +
@@ -573,28 +695,29 @@
   }
 
   function renderHasilVerif(v) {
-    var box = $('hasilVerif');
-    if (!box) return;
+    var box = $('hasilVerif'); if (!box) return;
     if (!v.valid && v.status === 'TIDAK_DITEMUKAN') {
-      box.innerHTML = '<div class="alert-box alert-err">' + ic('alert') + '<div><strong>TIDAK DITEMUKAN</strong><br>' + esc(v.message) + '</div></div>';
+      box.innerHTML = '<div class="alert-box alert-err">' + ic('alert') + '<div><strong>DOKUMEN TIDAK VALID / TIDAK DITEMUKAN</strong><br>' + esc(v.message) + '</div></div>';
       return;
     }
     var ok = v.status === 'TERBIT';
     box.innerHTML = '<div class="card" style="padding:0;overflow:hidden">' +
-      '<div style="background:' + (ok ? 'var(--ok-bg)' : 'var(--danger-bg)') + ';color:' + (ok ? 'var(--ok-text)' : 'var(--danger-text)') + ';padding:20px;text-align:center">' +
-      ic(ok ? 'shieldCheck' : 'alert', 'ic-lg') + '<h2 style="color:inherit;margin-top:6px">' + (ok ? 'DOKUMEN SAH &amp; TERBIT' : 'DOKUMEN DITARIK KEMBALI') + '</h2></div>' +
-      '<div style="padding:20px;display:flex;flex-direction:column;gap:10px;font-size:13.5px">' +
-      '<div style="display:flex;justify-content:space-between;border-bottom:1px solid #F1F5F9;padding-bottom:8px"><span style="color:var(--text-2)">Nomor Surat</span><b class="mono">' + esc(v.nomor) + '</b></div>' +
-      '<div style="display:flex;justify-content:space-between;border-bottom:1px solid #F1F5F9;padding-bottom:8px"><span style="color:var(--text-2)">Perihal</span><b>' + esc(v.perihal) + '</b></div>' +
+      '<div style="background:' + (ok ? 'var(--ok-bg)' : 'var(--danger-bg)') + ';color:' + (ok ? 'var(--ok-text)' : 'var(--danger-text)') + ';padding:22px;text-align:center">' +
+      ic(ok ? 'shieldCheck' : 'alert', 'ic-lg') + '<h2 style="color:inherit;margin-top:6px">' + (ok ? 'DOKUMEN SAH &amp; TERBIT' : 'DOKUMEN DITARIK / TIDAK VALID') + '</h2>' +
+      (v.alasan ? '<p style="font-size:12.5px;margin-top:4px">Alasan penarikan: ' + esc(v.alasan) + '</p>' : '') + '</div>' +
+      '<div style="padding:22px;display:flex;flex-direction:column;gap:10px;font-size:13.5px">' +
+      '<div style="display:flex;justify-content:space-between;border-bottom:1px solid #F1F5F9;padding-bottom:8px"><span style="color:var(--text-2)">Kode Verifikasi</span><b class="mono">' + esc(v.kode_verifikasi) + '</b></div>' +
+      '<div style="display:flex;justify-content:space-between;border-bottom:1px solid #F1F5F9;padding-bottom:8px"><span style="color:var(--text-2)">Nomor Surat Resmi</span><b class="mono">' + esc(v.nomor) + '</b></div>' +
+      '<div style="display:flex;justify-content:space-between;border-bottom:1px solid #F1F5F9;padding-bottom:8px"><span style="color:var(--text-2)">Perihal / Layanan</span><b>' + esc(v.perihal) + '</b></div>' +
       '<div style="display:flex;justify-content:space-between;border-bottom:1px solid #F1F5F9;padding-bottom:8px"><span style="color:var(--text-2)">Instansi</span><b>' + esc(v.instansi) + '</b></div>' +
       '<div style="display:flex;justify-content:space-between;border-bottom:1px solid #F1F5F9;padding-bottom:8px"><span style="color:var(--text-2)">Tanggal Terbit</span><b>' + esc(v.terbit) + '</b></div>' +
-      '<div style="margin-top:6px"><strong>Pejabat Penanda Tangan:</strong>' +
+      '<div style="margin-top:6px"><strong>Daftar Penanda Tangan:</strong>' +
       (v.penandatangan || []).map(function (p) {
-        return '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;background:var(--bg);border-radius:9px;margin-top:6px"><div><b>' + esc(p.nama) + '</b><div style="font-size:11.5px;color:var(--text-2)">' + esc(p.jabatan) + ' · ' + esc(p.waktu) + '</div></div><span class="badge ' + (p.metode === 'BYPASS' ? 'b-warn' : 'b-ok') + '">' + esc(p.metode) + '</span></div>';
+        return '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;background:var(--bg);border-radius:9px;margin-top:6px"><div><b>' + esc(p.nama) + '</b><div style="font-size:11.5px;color:var(--text-2)">' + esc(p.jabatan) + ' · ' + esc(p.waktu) + '</div></div><span class="badge ' + (p.metode === 'BYPASS' ? 'b-warn' : 'b-ok') + '">' + esc(p.metode === 'BYPASS' ? 'BYPASS ADMIN' : p.metode) + '</span></div>';
       }).join('') + '</div>' +
-      (v.hash_pdf ? '<div style="margin-top:10px;padding-top:12px;border-top:1px solid var(--border)"><strong style="font-size:13px">Cek Integritas File PDF (SHA-256 Lokal)</strong>' +
+      (v.hash_pdf ? '<div style="margin-top:10px;padding-top:12px;border-top:1px solid var(--border)"><strong style="font-size:13px">Cek Keaslian File PDF Anda (Hitung SHA-256 Lokal)</strong>' +
       '<div class="mono" style="font-size:10.5px;color:var(--text-2);word-break:break-all;margin:4px 0 10px">Hash Tercatat: ' + esc(v.hash_pdf) + '</div>' +
-      '<label class="dropzone" style="padding:12px">' + ic('upload', 'ic-sm') + ' <b>Pilih PDF untuk mencocokkan hash</b><input type="file" id="inputCekHash" accept=".pdf" class="hidden"></label><div id="hasilHash" style="margin-top:8px"></div></div>' : '') +
+      '<label class="dropzone" style="padding:12px">' + ic('upload', 'ic-sm') + ' <b>Seret / pilih file PDF untuk mencocokkan hash</b><input type="file" id="inputCekHash" accept=".pdf" class="hidden"></label><div id="hasilHash" style="margin-top:8px"></div></div>' : '') +
       '</div></div>';
     var inpHash = $('inputCekHash');
     if (inpHash) {
@@ -603,7 +726,7 @@
         f.arrayBuffer().then(function (buf) { return crypto.subtle.digest('SHA-256', buf); }).then(function (digest) {
           var hex = Array.from(new Uint8Array(digest)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
           var match = hex === String(v.hash_pdf || '').toLowerCase();
-          $('hasilHash').innerHTML = '<div class="alert-box ' + (match ? 'alert-ok' : 'alert-err') + '">' + ic(match ? 'checkCircle' : 'alert', 'ic-sm') + '<span>' + (match ? 'File ASLI &amp; UTUH (Hash SHA-256 cocok!).' : 'Peringatan: Hash tidak cocok! File mungkin berbeda atau telah dimodifikasi.') + '</span></div>';
+          $('hasilHash').innerHTML = '<div class="alert-box ' + (match ? 'alert-ok' : 'alert-err') + '">' + ic(match ? 'checkCircle' : 'alert', 'ic-sm') + '<span>' + (match ? 'File Asli &amp; Utuh (Hash SHA-256 cocok!).' : 'File Telah Dimodifikasi / Berbeda.') + '</span></div>';
         });
       };
     }
@@ -621,14 +744,15 @@
       '<span class="badge b-primary" style="margin-bottom:10px">Portal Internal</span>' +
       '<h2 style="font-size:24px">Masuk ke Akun Petugas</h2>' +
       '<p style="font-size:13px;color:var(--text-2);margin:4px 0 18px">Petugas Loket · Pejabat TTE · Sekmat · Camat · Admin</p>' +
-      (IS_DEMO ? '<div class="alert-box alert-warn" style="margin-bottom:14px">' + ic('sparkles', 'ic-sm') + '<span>Mode Pratinjau: pilih peran di bawah &amp; klik Masuk.</span></div>' +
+      (IS_DEMO ? '<div class="alert-box alert-warn" style="margin-bottom:14px">' + ic('sparkles', 'ic-sm') + '<span>Mode Pratinjau: pilih peran lalu klik Masuk.</span></div>' +
       '<div class="form-group"><label>Simulasi Peran</label><select class="select" id="demoRoleEmail">' +
       '<option value="admin@sukaresmi.garutkab.go.id">Super Admin</option>' +
       '<option value="rizal.loket@sukaresmi.garutkab.go.id">Petugas Loket / Operator DE</option>' +
       '<option value="sekmat@sukaresmi.garutkab.go.id">Sekmat (Penanda Tangan Slot 1)</option>' +
       '<option value="camat@sukaresmi.garutkab.go.id">Camat (Penanda Tangan Slot 2)</option></select></div>' :
       '<div class="form-group"><label>Email Dinas / NIP <span class="req">*</span></label><input class="input" id="loginEmail" required placeholder="nama@sukaresmi.garutkab.go.id"></div>' +
-      '<div class="form-group"><label>Kata Sandi <span class="req">*</span></label><input class="input" id="loginPass" type="password" required placeholder="••••••••"></div>') +
+      '<div class="form-group"><label>Kata Sandi <span class="req">*</span></label><div class="pass-wrap"><input class="input" id="loginPass" type="password" required placeholder="••••••••"><button type="button" class="pass-eye" id="btnEyePass" aria-label="Tampilkan sandi">' + ic('eye', 'ic-sm') + '</button></div></div>' +
+      '<label style="display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--text-2);margin-bottom:12px"><input type="checkbox" checked> Ingat sesi saya</label>') +
       '<button class="btn btn-primary btn-lg btn-sq" style="width:100%;margin-top:6px" type="submit" id="btnLogin">Masuk ' + ic('arrowRight', 'ic-sm') + '</button>' +
       '<div style="text-align:center;margin-top:16px"><button type="button" class="btn btn-ghost btn-sm" data-nav="home">' + ic('arrowLeft', 'ic-sm') + ' Kembali ke Portal Warga</button></div>' +
       '</form></div></div>';
@@ -639,38 +763,67 @@
     if (!STATE.user) { nav('login'); return ''; }
     var u = STATE.user, r = STATE.route, b = STATE.bootBadge;
     var initials = (u.nama || 'U').split(/\s+/).slice(0, 2).map(function (w) { return w[0]; }).join('').toUpperCase();
+    var hasUnread = (b.baru + b.menungguTtd) > 0;
     return '<div class="shell">' +
       '<aside class="sidebar" id="sidebar">' +
-      '<div class="brand" data-nav="home"><div class="brand-mark">' + ic('building') + '</div><div class="brand-text"><strong>GAPURA SUKARESMI</strong><span>Kec. Sukaresmi · Garut</span></div></div>' +
+      '<div class="brand" data-nav="home"><div class="brand-mark">' + ic('building') + '</div><div class="brand-text"><strong>GAPURA SUKARESMI</strong><span>Kec. Sukaresmi • Garut</span></div></div>' +
       '<nav class="side-nav">' +
       '<a class="side-link ' + (r === 'dashboard' ? 'active' : '') + '" data-nav="dashboard">' + ic('layout', 'ic-sm') + ' Dashboard Eksekutif</a>' +
       '<a class="side-link ' + (r === 'loket' ? 'active' : '') + '" data-nav="loket">' + ic('inbox', 'ic-sm') + ' Antrean Loket ' + (b.baru ? '<span class="cnt">' + b.baru + '</span>' : '') + '</a>' +
-      '<a class="side-link ' + (r === 'doc-engine' ? 'active' : '') + '" data-nav="doc-engine">' + ic('sparkles', 'ic-sm') + ' Buat Surat (DE) ' + (b.siapSurat ? '<span class="cnt">' + b.siapSurat + '</span>' : '') + '</a>' +
-      '<a class="side-link ' + (r === 'ttd' ? 'active' : '') + '" data-nav="ttd">' + ic('penTool', 'ic-sm') + ' Verifikasi TTD &amp; PIN ' + (b.menungguTtd ? '<span class="cnt">' + b.menungguTtd + '</span>' : '') + '</a>' +
+      '<a class="side-link ' + (r === 'doc-engine' ? 'active' : '') + '" data-nav="doc-engine">' + ic('sparkles', 'ic-sm') + ' Buat Surat (Doc Engine) ' + (b.siapSurat ? '<span class="cnt">' + b.siapSurat + '</span>' : '') + '</a>' +
+      '<a class="side-link ' + (r === 'ttd' ? 'active' : '') + '" data-nav="ttd">' + ic('penTool', 'ic-sm') + ' Antrean TTD &amp; PIN ' + (b.menungguTtd ? '<span class="cnt">' + b.menungguTtd + '</span>' : '') + '</a>' +
       '<div class="side-div"></div>' +
       '<a class="side-link ' + (r === 'admin' && STATE.adminTab === 'layanan' ? 'active' : '') + '" data-admin-tab="layanan">' + ic('fileText', 'ic-sm') + ' Master 12 Layanan</a>' +
-      '<a class="side-link ' + (r === 'admin' && STATE.adminTab === 'template' ? 'active' : '') + '" data-admin-tab="template">' + ic('sparkles', 'ic-sm') + ' Template DE_*</a>' +
+      '<a class="side-link ' + (r === 'admin' && STATE.adminTab === 'template' ? 'active' : '') + '" data-admin-tab="template">' + ic('sparkles', 'ic-sm') + ' Template Dokumen</a>' +
       '<a class="side-link ' + (r === 'admin' && STATE.adminTab === 'pejabat' ? 'active' : '') + '" data-admin-tab="pejabat">' + ic('users', 'ic-sm') + ' Pejabat &amp; RBAC</a>' +
-      '<a class="side-link ' + (r === 'admin' && STATE.adminTab === 'notif' ? 'active' : '') + '" data-admin-tab="notif">' + ic('bell', 'ic-sm') + ' Notifikasi WA/Email</a>' +
+      '<a class="side-link ' + (r === 'admin' && STATE.adminTab === 'notif' ? 'active' : '') + '" data-admin-tab="notif">' + ic('bell', 'ic-sm') + ' Notifikasi WA &amp; Email</a>' +
       '<a class="side-link ' + (r === 'admin' && STATE.adminTab === 'audit' ? 'active' : '') + '" data-admin-tab="audit">' + ic('history', 'ic-sm') + ' Log Audit</a>' +
       '</nav>' +
       '<div class="side-user"><div class="side-user-row"><div class="avatar">' + esc(initials) + '</div>' +
       '<div style="font-size:12px;min-width:0"><strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(u.nama) + '</strong><span style="opacity:.75">' + esc(u.role) + '</span></div></div>' +
-      '<button class="btn btn-sm btn-outline-light" style="width:100%" id="btnLogout">' + ic('logout', 'ic-sm') + ' Keluar</button></div>' +
+      '<div style="display:flex;gap:6px"><button class="btn btn-sm btn-outline-light" style="flex:1;padding:0 8px" id="btnAturPin">' + ic('key', 'ic-sm') + ' Atur PIN</button>' +
+      '<button class="btn btn-sm btn-outline-light" style="flex:1;padding:0 8px;color:#FCA5A5;border-color:rgba(252,165,165,0.35)" id="btnLogout">' + ic('logout', 'ic-sm') + ' Keluar</button></div></div>' +
       '</aside>' +
       '<div class="main-col"><header class="topbar">' +
       '<div style="display:flex;align-items:center;gap:10px"><button class="mob-only btn btn-sm btn-outline" id="btnSideToggle">' + ic('menu', 'ic-sm') + '</button>' +
       '<div><h1>' + esc(title) + '</h1><small>' + esc(subtitle) + '</small></div></div>' +
-      '<div style="display:flex;align-items:center;gap:10px"><span class="badge b-gold">' + esc(u.role) + '</span>' +
+      '<div style="display:flex;align-items:center;gap:10px">' +
+      '<button class="bell-btn" title="Antrean baru &amp; menunggu TTD" data-nav="loket">' + ic('bell', 'ic-sm') + (hasUnread ? '<span class="bell-dot"></span>' : '') + '</button>' +
+      '<span class="badge b-gold">' + esc(u.role) + '</span>' +
       '<button class="btn btn-sm btn-outline" data-nav="home">Portal Warga</button></div></header>' +
-      '<main class="main-pad">' + (IS_DEMO ? '<div class="alert-box alert-warn" style="margin-bottom:16px">' + ic('sparkles', 'ic-sm') + '<span>Mode Pratinjau Lokal aktif — perubahan hanya tersimpan sementara di memori browser.</span></div>' : '') +
+      '<main class="main-pad">' + (IS_DEMO ? '<div class="alert-box alert-warn" style="margin-bottom:16px">' + ic('sparkles', 'ic-sm') + '<span>Mode Pratinjau Lokal aktif — perubahan tersimpan sementara di memori browser.</span></div>' : '') +
       bodyHtml + '</main></div></div>';
+  }
+
+  function openAturPinModal() {
+    $('modalRoot').innerHTML = '<div class="overlay" id="modalBg"><form class="modal" id="formAturPin">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3>Atur / Ganti PIN TTD 6 Digit</h3><button type="button" class="btn btn-sm btn-ghost" id="btnCloseModal">' + ic('x') + '</button></div>' +
+      '<p style="font-size:13px;color:var(--text-2);margin-bottom:10px">PIN digunakan saat menandatangani surat resmi atas nama <b>' + esc((STATE.user || {}).email) + '</b> (disimpan sebagai hash SHA-256 + salt).</p>' +
+      '<div class="pin-row">' + [0,1,2,3,4,5].map(function () { return '<input class="pin-box set-pin-box" type="password" inputmode="numeric" maxlength="1" autocomplete="off">'; }).join('') + '</div>' +
+      '<div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px"><button type="button" class="btn btn-outline" id="btnCancelSetPin">Batal</button><button type="submit" class="btn btn-primary">Simpan PIN</button></div></form></div>';
+    var boxes = Array.from(document.querySelectorAll('.set-pin-box'));
+    boxes[0].focus();
+    boxes.forEach(function (bx, i) {
+      bx.oninput = function () { if (bx.value && i < 5) boxes[i + 1].focus(); };
+      bx.onkeydown = function (e) { if (e.key === 'Backspace' && !bx.value && i > 0) boxes[i - 1].focus(); };
+    });
+    $('btnCloseModal').onclick = $('btnCancelSetPin').onclick = closeModal;
+    $('modalBg').onclick = function (e) { if (e.target.id === 'modalBg') closeModal(); };
+    $('formAturPin').onsubmit = function (e) {
+      e.preventDefault();
+      var pin = boxes.map(function (b) { return b.value; }).join('');
+      api('de.pin.atur', { pin: pin }).then(function (r) { closeModal(); toast(r.message || 'PIN disimpan.', 'ok'); }).catch(function (err) { toast(err.message, 'err'); });
+    };
   }
 
   // ─── 7. DASHBOARD EKSEKUTIF (CAMAT & SEKMAT) ──────────────────────────────
   function viewDashboard() {
+    var periods = ['Hari Ini', '7 Hari', '30 Hari', 'Triwulan'];
     return internalShell('Dashboard Eksekutif Pelayanan', 'Kecamatan Sukaresmi, Kab. Garut — Monitoring 12 Layanan Real-Time',
-      '<div id="dashBody"><div class="card">Memuat ringkasan KPI...</div></div>');
+      '<div class="filter-row" style="margin-bottom:16px"><div class="pill-tabs">' +
+      periods.map(function (pr) { return '<button class="pill-tab ' + (STATE.dashPeriode === pr ? 'active' : '') + '" data-period="' + pr + '">' + pr + '</button>'; }).join('') +
+      '</div><button class="btn btn-sm btn-outline" onclick="window.print()">' + ic('download', 'ic-sm') + ' Unduh Laporan PDF</button></div>' +
+      '<div id="dashBody">' + skelTable(4) + '</div>');
   }
 
   function renderDashData(d) {
@@ -684,94 +837,81 @@
         '<div style="width:100%;height:' + h + 'px;background:' + col + ';border-radius:6px 6px 0 0;opacity:' + (i === 0 ? 1 : 0.85) + '"></div>' +
         '<span style="font-size:10px;color:var(--text-2);font-weight:600">' + esc(x.kode) + '</span></div>';
     }).join('');
-
     box.innerHTML =
       '<div class="kpi-grid">' +
-      '<div class="kpi-card"><div class="k-top"><span>Total Permohonan</span><div class="ic-chip chip-green" style="width:32px;height:32px">' + ic('fileText', 'ic-sm') + '</div></div><b>' + esc(d.total) + '</b><span class="badge b-ok">+14% bln ini</span></div>' +
+      '<div class="kpi-card"><div class="k-top"><span>Total Permohonan (' + esc(STATE.dashPeriode) + ')</span><div class="ic-chip chip-green" style="width:32px;height:32px">' + ic('fileText', 'ic-sm') + '</div></div><b>' + esc(d.total) + '</b><span class="badge b-ok">+14% tren</span></div>' +
       '<div class="kpi-card"><div class="k-top"><span>Tingkat Penyelesaian</span><div class="ic-chip chip-green" style="width:32px;height:32px">' + ic('checkCircle', 'ic-sm') + '</div></div><b>' + esc(d.persen_selesai) + '%</b><span class="badge b-ok">Sesuai Target</span></div>' +
-      '<div class="kpi-card"><div class="k-top"><span>Rata-rata SLA</span><div class="ic-chip chip-blue" style="width:32px;height:32px">' + ic('clock', 'ic-sm') + '</div></div><b>1,4 Hari</b><span class="badge b-ok">Sesuai Standar</span></div>' +
-      '<div class="kpi-card"><div class="k-top"><span>Buat Surat &amp; TTD</span><div class="ic-chip chip-gold" style="width:32px;height:32px">' + ic('penTool', 'ic-sm') + '</div></div><b>' + (Number(d.siap_surat || 0) + Number(d.menunggu_ttd || 0)) + '</b><span class="badge b-warn">Perlu Tinjauan</span></div>' +
-      '</div>' +
+      '<div class="kpi-card"><div class="k-top"><span>Rata-rata Waktu SLA</span><div class="ic-chip chip-blue" style="width:32px;height:32px">' + ic('clock', 'ic-sm') + '</div></div><b>1,4 Hari</b><span class="badge b-ok">Sesuai Standar</span></div>' +
+      '<div class="kpi-card"><div class="k-top"><span>Antrean Buat Surat &amp; TTD</span><div class="ic-chip chip-gold" style="width:32px;height:32px">' + ic('penTool', 'ic-sm') + '</div></div><b>' + (Number(d.siap_surat || 0) + Number(d.menunggu_ttd || 0)) + '</b><span class="badge b-warn">Perlu Tinjauan</span></div></div>' +
       '<div class="chart-grid">' +
-      '<div class="card"><h3 style="margin-bottom:4px">Volume Permohonan per 12 Jenis Layanan</h3><small style="color:var(--text-2)">Layanan tertinggi disorot warna emas.</small><div style="display:flex;align-items:flex-end;gap:8px;height:210px;margin-top:18px;overflow-x:auto">' + barsHtml + '</div></div>' +
-      '<div class="card"><h3 style="margin-bottom:14px">Distribusi Status Layanan</h3>' +
+      '<div class="card"><h3 style="margin-bottom:4px">Volume Permohonan per 12 Jenis Layanan</h3><small style="color:var(--text-2)">Layanan tertinggi disorot emas (#D4A017).</small><div style="display:flex;align-items:flex-end;gap:8px;height:210px;margin-top:18px;overflow-x:auto">' + barsHtml + '</div></div>' +
+      '<div class="card"><h3 style="margin-bottom:14px">Status Penyelesaian &amp; Kepatuhan SLA</h3>' +
       '<div style="display:grid;place-items:center;margin:10px 0 18px"><svg width="160" height="160" viewBox="0 0 36 36">' +
       '<circle cx="18" cy="18" r="14" fill="none" stroke="#E5E7EB" stroke-width="4.5"></circle>' +
-      '<circle cx="18" cy="18" r="14" fill="none" stroke="#166534" stroke-width="4.5" stroke-dasharray="66 100" stroke-dashoffset="0"></circle>' +
+      '<circle cx="18" cy="18" r="14" fill="none" stroke="#166534" stroke-width="4.5" stroke-dasharray="66 100"></circle>' +
       '<circle cx="18" cy="18" r="14" fill="none" stroke="#1D4ED8" stroke-width="4.5" stroke-dasharray="14 100" stroke-dashoffset="-66"></circle>' +
       '<circle cx="18" cy="18" r="14" fill="none" stroke="#D4A017" stroke-width="4.5" stroke-dasharray="10 100" stroke-dashoffset="-80"></circle>' +
       '<text x="18" y="19" text-anchor="middle" font-size="5" font-weight="800" fill="#111827">' + esc(d.persen_selesai) + '%</text>' +
       '<text x="18" y="23" text-anchor="middle" font-size="2.6" fill="#6B7280">Selesai</text></svg></div>' +
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><span class="badge b-ok">Selesai: 75,4%</span><span class="badge b-info">Siap TTD: 12,5%</span><span class="badge b-warn">Verifikasi: 7,6%</span><span class="badge b-err">Revisi: 4,5%</span></div></div></div>' +
-      '<div class="table-wrap"><div style="padding:16px 18px;display:flex;justify-content:space-between;align-items:center"><h3>Monitoring Tiket Prioritas</h3><button class="btn btn-sm btn-outline" data-nav="loket">Lihat Antrean ' + ic('arrowRight', 'ic-sm') + '</button></div>' +
+      '<div class="table-wrap"><div style="padding:16px 18px;display:flex;justify-content:space-between;align-items:center"><h3>Monitoring Tiket Prioritas &amp; Mendekati SLA</h3><button class="btn btn-sm btn-outline" data-nav="loket">Lihat Antrean ' + ic('arrowRight', 'ic-sm') + '</button></div>' +
       '<table><thead><tr><th>No. Tiket</th><th>Pemohon</th><th>Layanan</th><th>Status</th><th>Aksi</th></tr></thead><tbody>' +
       ((d.prioritas || []).length ? d.prioritas.map(function (r) {
         return '<tr><td class="mono" style="font-weight:700">' + esc(r.no_tiket) + '</td><td><b>' + esc(r.nama_pemohon) + '</b><div style="font-size:11.5px;color:var(--text-2)">' + esc(r.alamat_desa) + '</div></td><td>' + esc(r.nama_layanan) + '</td><td>' + badge(r.status_tahap) + '</td><td><button class="btn btn-sm btn-outline" data-nav="loket">Tinjau</button></td></tr>';
-      }).join('') : '<tr><td colspan="5" class="empty-state">Tidak ada tiket tertunda.</td></tr>') +
-      '</tbody></table></div>';
+      }).join('') : '<tr><td colspan="5" class="empty-state">Tidak ada tiket tertunda.</td></tr>') + '</tbody></table></div>';
   }
 
-  // ─── 8. ANTREAN LOKET & APPROVE ───────────────────────────────────────────
+  // ─── 8. ANTREAN LOKET (7 TAB + FILTER 12 LAYANAN + EXPORT CSV) ───────────
   function viewLoket() {
-    var tabs = [['SEMUA', 'Semua'], ['BARU', 'Baru'], ['REVISI', 'Revisi'], ['DISETUJUI_LOKET', 'Siap Buat Surat'], ['MENUNGGU_TTD', 'Menunggu TTD'], ['SELESAI', 'Selesai']];
-    return internalShell('Antrean Loket & Approve', 'Verifikasi berkas masuk → Approve → Lanjut Pembuatan Surat (gas-doc-engine)',
+    var tabs = [['SEMUA', 'Semua'], ['BARU', 'Baru'], ['REVISI', 'Perlu Revisi'], ['SIAP_SURAT', 'Disetujui / Buat Surat'], ['MENUNGGU_TTD', 'Menunggu TTD'], ['SELESAI', 'Selesai'], ['DITOLAK', 'Ditolak']];
+    var lyns = (STATE.katalog && STATE.katalog.layanan) || [];
+    return internalShell('Ruang Kerja Loket & Approve', 'Verifikasi berkas → Approve → Lanjut Pembuatan Surat (gas-doc-engine)',
       '<div class="filter-row"><div class="pill-tabs">' + tabs.map(function (t) {
         return '<button class="pill-tab ' + (STATE.loketTab === t[0] ? 'active' : '') + '" data-ltab="' + t[0] + '">' + t[1] + '</button>';
-      }).join('') + '</div><div class="search-box">' + ic('search', 'ic-sm') + '<input id="loketSearch" placeholder="Cari tiket / nama..." value="' + esc(STATE.loketQ) + '"></div></div>' +
-      '<div id="loketTable"><div class="card">Memuat antrean...</div></div>');
+      }).join('') + '</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+      '<select class="select" id="loketLynFilter" style="height:36px;width:auto;min-width:170px"><option value="">Semua 12 Layanan</option>' +
+      lyns.map(function (l) { return '<option value="' + esc(l.id_layanan) + '"' + (STATE.loketLyn === l.id_layanan ? ' selected' : '') + '>' + esc(l.kode_layanan) + ' — ' + esc(l.nama_layanan.slice(0, 26)) + '</option>'; }).join('') + '</select>' +
+      '<div class="search-box" style="min-width:190px">' + ic('search', 'ic-sm') + '<input id="loketSearch" placeholder="Cari tiket / nama..." value="' + esc(STATE.loketQ) + '"></div>' +
+      '<button class="btn btn-sm btn-outline" id="btnExportLoket">' + ic('download', 'ic-sm') + ' Export CSV</button></div></div>' +
+      '<div id="loketTable">' + skelTable(6) + '</div>');
   }
 
   function renderLoketTable(rows) {
     var box = $('loketTable'); if (!box) return;
+    STATE._lastLoketRows = rows;
     if (!rows.length) {
-      box.innerHTML = '<div class="card empty-state"><div class="empty-ic">' + ic('inbox') + '</div><h3>Tidak ada permohonan</h3><p>Pada tab filter ini belum ada antrean.</p></div>';
+      box.innerHTML = '<div class="card empty-state"><div class="empty-ic">' + ic('inbox') + '</div><h3>Tidak ada permohonan</h3><p style="margin:6px 0 12px">Tidak ada permohonan pada antrean ini.</p><button class="btn btn-ghost" data-ltab="SEMUA">Lihat Semua Tiket</button></div>';
       return;
     }
     box.innerHTML = '<div class="table-wrap"><table><thead><tr><th>No. Tiket</th><th>Pemohon</th><th>Jenis Layanan</th><th>Tanggal Masuk</th><th>Status</th><th>Aksi</th></tr></thead><tbody>' +
       rows.map(function (r) {
-        var btn = '';
-        if (r.status_tahap === 'DISETUJUI_LOKET' || r.status_tahap === 'PEMBUATAN_DOKUMEN') {
-          btn = '<button class="btn btn-sm btn-accent" data-buat-surat="' + esc(r.no_tiket) + '">Buat Surat ' + ic('arrowRight', 'ic-sm') + '</button>';
-        } else if (r.status_tahap === 'MENUNGGU_TTD') {
-          btn = '<button class="btn btn-sm btn-outline" data-nav="ttd">Proses TTD</button>';
-        } else {
-          btn = '<button class="btn btn-sm btn-primary" data-periksa="' + esc(r.no_tiket) + '">Periksa</button>';
-        }
+        var btn = (r.status_tahap === 'DISETUJUI_LOKET' || r.status_tahap === 'PEMBUATAN_DOKUMEN')
+          ? '<button class="btn btn-sm btn-accent" data-buat-surat="' + esc(r.no_tiket) + '">Buat Surat ' + ic('arrowRight', 'ic-sm') + '</button>'
+          : (r.status_tahap === 'MENUNGGU_TTD' ? '<button class="btn btn-sm btn-outline" data-nav="ttd">Proses TTD</button>'
+          : '<button class="btn btn-sm btn-primary" data-periksa="' + esc(r.no_tiket) + '">Periksa</button>');
         return '<tr><td class="mono" style="font-weight:700">' + esc(r.no_tiket) + '</td><td><b>' + esc(r.nama_pemohon) + '</b><div style="font-size:11.5px;color:var(--text-2)">' + esc(r.alamat_desa) + '</div></td><td>' + esc(r.nama_layanan) + '</td><td style="font-size:12.5px;color:var(--text-2)">' + esc(r.tgl_pengajuan) + '</td><td>' + badge(r.status_tahap) + '</td><td>' + btn + '</td></tr>';
       }).join('') + '</tbody></table></div>';
   }
 
   function openDrawerPeriksa(noTiket) {
     api('permohonan.list', { q: noTiket }).then(function (rows) {
-      var r = rows.find(function (x) { return x.no_tiket === noTiket; });
-      if (!r) return;
+      var r = rows.find(function (x) { return x.no_tiket === noTiket; }); if (!r) return;
       $('modalRoot').innerHTML = '<div class="overlay overlay-drawer" id="modalBg"><div class="drawer">' +
-        '<div class="drawer-head"><div><span class="mono" style="font-weight:700;color:var(--primary)">' + esc(r.no_tiket) + '</span><h3 style="margin-top:2px">' + esc(r.nama_layanan) + '</h3>' + badge(r.status_tahap) + '</div>' +
-        '<button class="btn btn-sm btn-ghost" id="btnCloseModal">' + ic('x') + '</button></div>' +
+        '<div class="drawer-head"><div><span class="mono" style="font-weight:700;color:var(--primary)">' + esc(r.no_tiket) + '</span><h3 style="margin-top:2px">' + esc(r.nama_layanan) + '</h3>' + badge(r.status_tahap) + '</div><button class="btn btn-sm btn-ghost" id="btnCloseModal">' + ic('x') + '</button></div>' +
         '<div class="drawer-body">' +
-        '<div class="card" style="background:var(--bg);padding:14px;font-size:13px">' +
-        '<div><b>Pemohon:</b> ' + esc(r.nama_pemohon) + '</div><div><b>NIK:</b> <span class="mono">' + esc(r.nik) + '</span></div>' +
-        '<div><b>Desa/Alamat:</b> ' + esc(r.alamat_desa) + '</div><div><b>WA:</b> ' + esc(r.no_wa) + ' · <b>Email:</b> ' + esc(r.email || '-') + '</div>' +
-        '<div style="margin-top:6px;color:var(--text-2)"><b>Catatan:</b> ' + esc(r.catatan_pemohon || '-') + '</div></div>' +
+        '<div class="card" style="background:var(--bg);padding:14px;font-size:13px"><div><b>Pemohon:</b> ' + esc(r.nama_pemohon) + '</div><div><b>NIK:</b> <span class="mono">' + esc(r.nik) + '</span></div><div><b>Desa/Alamat:</b> ' + esc(r.alamat_desa) + '</div><div><b>WA:</b> ' + esc(r.no_wa) + ' · <b>Email:</b> ' + esc(r.email || '-') + '</div><div style="margin-top:6px;color:var(--text-2)"><b>Catatan:</b> ' + esc(r.catatan_pemohon || '-') + '</div></div>' +
         '<div><strong style="font-size:13px">Berkas Lampiran (' + (r.berkas || []).length + ')</strong>' +
         ((r.berkas || []).map(function (b) { return '<div style="display:flex;justify-content:space-between;padding:8px 10px;border:1px solid var(--border);border-radius:8px;margin-top:6px;font-size:12.5px"><span>' + ic('fileText', 'ic-sm') + ' ' + esc(b.nama) + '</span><span class="badge b-ok">Ada</span></div>'; }).join('') || '<div style="font-size:12.5px;color:var(--text-2);margin-top:4px">Tidak ada lampiran.</div>') + '</div>' +
         '<div class="form-group"><label>Catatan Petugas (Wajib untuk Revisi/Tolak)</label><textarea class="textarea" id="catLoket" rows="3" placeholder="Tulis hasil pemeriksaan berkas..."></textarea></div>' +
-        '</div>' +
-        '<div class="drawer-foot">' +
-        '<button class="btn btn-danger-outline" id="btnRevisiLoket">Minta Revisi</button>' +
-        '<button class="btn btn-danger" id="btnTolakLoket">Tolak</button>' +
-        '<button class="btn btn-primary" id="btnApproveLoket">Approve &amp; Buat Surat ' + ic('arrowRight', 'ic-sm') + '</button>' +
-        '</div></div></div>';
+        '<label style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--text-2)"><input type="checkbox" id="chkAutoNotif" checked> Kirim update otomatis via WhatsApp &amp; Email</label></div>' +
+        '<div class="drawer-foot"><button class="btn btn-danger-outline" id="btnRevisiLoket">Minta Revisi</button><button class="btn btn-danger" id="btnTolakLoket">Tolak</button><button class="btn btn-primary" id="btnApproveLoket">Approve &amp; Lanjut Buat Surat ' + ic('arrowRight', 'ic-sm') + '</button></div></div></div>';
       $('btnCloseModal').onclick = closeModal;
       $('modalBg').onclick = function (e) { if (e.target.id === 'modalBg') closeModal(); };
       var proses = function (st, lanjutDe) {
-        var cat = $('catLoket').value.trim();
-        api('permohonan.aksiLoket', { no_tiket: r.no_tiket, status_baru: st, catatan: cat }).then(function () {
-          closeModal();
-          toast('Status ' + r.no_tiket + ' diperbarui ke ' + labelStatus(st) + '.', 'ok');
-          refreshBoot();
-          if (lanjutDe) { STATE.deTiketId = r.no_tiket; nav('doc-engine', r.no_tiket); }
-          else render();
+        api('permohonan.aksiLoket', { no_tiket: r.no_tiket, status_baru: st, catatan: $('catLoket').value.trim(), kirimNotif: $('chkAutoNotif').checked }).then(function () {
+          closeModal(); toast('Status ' + r.no_tiket + ' → ' + labelStatus(st) + '.', 'ok'); refreshBoot();
+          if (lanjutDe) { STATE.deTiketId = r.no_tiket; nav('doc-engine', r.no_tiket); } else render();
         }).catch(function (e) { toast(e.message, 'err'); });
       };
       $('btnRevisiLoket').onclick = function () { proses('REVISI', false); };
@@ -781,9 +921,9 @@
   }
 
   // ─── 9. PEMBUAT SURAT OTOMATIS (gas-doc-engine) ───────────────────────────
-  function viewDocEngine(tiketParam) {
-    return internalShell('Pembuatan Surat Otomatis (gas-doc-engine)', 'Prefill otomatis data pemohon dari sheet Permohonan → Pratinjau → Ajukan TTD',
-      '<div id="deBody"><div class="card">Memuat template &amp; data pemohon...</div></div>');
+  function viewDocEngine() {
+    return internalShell('Pembuatan Surat Otomatis (gas-doc-engine)', 'Prefill otomatis data pemohon → Pratinjau Draf → Multi-Slot TTD PIN',
+      '<div id="deBody">' + skelTable(4) + '</div>');
   }
 
   function renderDocEngine(tikets, templates, pejabat) {
@@ -795,59 +935,70 @@
       return;
     }
     var tpl = templates.find(function (x) { return x.kode === active.kode_layanan; }) || templates[0];
-    var perihalDef = active.nama_layanan + (active.catatan_pemohon ? ' — ' + active.catatan_pemohon : '');
-    var isiDef = 'Berdasarkan surat pengantar desa dan hasil verifikasi berkas permohonan ' + active.no_tiket + ', bersama ini kami menerangkan bahwa warga tersebut di atas benar merupakan penduduk Kecamatan Sukaresmi dan memenuhi persyaratan untuk diterbitkan ' + active.nama_layanan + '.';
+    var draftKey = 'de_draft_' + active.no_tiket;
+    var saved = {};
+    try { saved = JSON.parse(localStorage.getItem(draftKey) || '{}'); } catch (e) {}
+    var perihalDef = saved.perihal || (active.nama_layanan + (active.catatan_pemohon ? ' — ' + active.catatan_pemohon : ''));
+    var isiDef = saved.isi || ('Berdasarkan surat pengantar desa dan hasil verifikasi berkas permohonan ' + active.no_tiket + ', bersama ini kami menerangkan bahwa warga tersebut di atas benar merupakan penduduk Kecamatan Sukaresmi dan memenuhi persyaratan untuk diterbitkan ' + active.nama_layanan + '.');
 
     box.innerHTML =
       '<div class="alert-box alert-info" style="justify-content:space-between;flex-wrap:wrap;align-items:center;margin-bottom:18px">' +
-      '<div><strong>Diisi otomatis (prefill) dari Tiket ' + esc(active.no_tiket) + '</strong><br><small>Status: <b>' + labelStatus(active.status_tahap) + '</b> · Data ditarik langsung dari sheet <b>Permohonan</b> (makeCopy aman, master tidak tersentuh).</small></div>' +
+      '<div><strong>Data Dasar Terisi Otomatis dari Permohonan ' + esc(active.no_tiket) + '</strong> <span class="badge b-ok" id="badgeAutoSave">Auto-Saved Draf</span><br><small>Template: <b>' + esc(tpl.nama) + ' v' + esc(tpl.versi) + ' • ' + esc(tpl.engine.toUpperCase()) + '</b> (makeCopy aman, master tidak tersentuh).</small></div>' +
       '<select class="select" id="pickTiketDe" style="max-width:260px;height:36px">' + siap.map(function (t) { return '<option value="' + esc(t.no_tiket) + '"' + (t.no_tiket === active.no_tiket ? ' selected' : '') + '>' + esc(t.no_tiket) + ' — ' + esc(t.nama_pemohon) + '</option>'; }).join('') + '</select></div>' +
-      '<div class="de-grid">' +
-      '<div style="display:flex;flex-direction:column;gap:16px">' +
-      '<div class="card"><h3 style="margin-bottom:10px">1. Template Dokumen Layanan (DE_Template)</h3>' +
-      '<select class="select" id="pickTplDe">' + templates.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === tpl.id ? ' selected' : '') + '>' + esc(x.id) + ' · ' + esc(x.nama) + ' (' + esc(x.engine) + ' · v' + esc(x.versi) + ')</option>'; }).join('') + '</select></div>' +
-      '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3>2. Placeholder Otomatis (Database Pemohon)</h3><span class="badge b-ok">Prefill 100%</span></div>' +
+      '<div class="de-grid"><div style="display:flex;flex-direction:column;gap:16px">' +
+      '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3>1. Template &amp; Data Database Pemohon</h3><span class="badge b-ok">Dari Database Pemohon</span></div>' +
+      '<select class="select" id="pickTplDe" style="margin-bottom:12px">' + templates.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === tpl.id ? ' selected' : '') + '>' + esc(x.id) + ' · ' + esc(x.nama) + ' (' + esc(x.engine) + ' · v' + esc(x.versi) + ')</option>'; }).join('') + '</select>' +
       '<div class="form-grid">' +
       '<div style="background:var(--bg);padding:10px 12px;border-radius:10px;border:1px solid var(--border)"><small class="mono" style="color:var(--text-2)">{{NIK}}</small><div style="font-weight:700">' + esc(active.nik) + '</div></div>' +
       '<div style="background:var(--bg);padding:10px 12px;border-radius:10px;border:1px solid var(--border)"><small class="mono" style="color:var(--text-2)">{{NAMA_PEMOHON}}</small><div style="font-weight:700">' + esc(active.nama_pemohon) + '</div></div>' +
-      '<div style="background:var(--bg);padding:10px 12px;border-radius:10px;border:1px solid var(--border);grid-column:1/-1"><small class="mono" style="color:var(--text-2)">{{ALAMAT_DESA}} · {{NO_WA}}</small><div style="font-weight:600">' + esc(active.alamat_desa) + ' · ' + esc(active.no_wa) + '</div></div>' +
-      '</div></div>' +
-      '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3>3. Kolom Tambahan &amp; Naskah Surat</h3><span class="badge b-warn">Sanitasi XSS Aktif</span></div>' +
+      '<div style="background:var(--bg);padding:10px 12px;border-radius:10px;border:1px solid var(--border);grid-column:1/-1"><small class="mono" style="color:var(--text-2)">{{ALAMAT_DESA}} · {{NO_WA}} · {{EMAIL}}</small><div style="font-weight:600">' + esc(active.alamat_desa) + ' · ' + esc(active.no_wa) + ' · ' + esc(active.email || '-') + '</div></div></div></div>' +
+      '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3>2. Kolom Tambahan &amp; Naskah Surat</h3><span class="badge b-warn">Lengkapi Operator</span></div>' +
       '<div class="form-group"><label class="mono">{{PERIHAL}} <span class="req">*</span></label><input class="input" id="dePerihal" value="' + esc(perihalDef) + '"></div>' +
       '<div class="form-group"><label class="mono">{{ISI}} — Editor Naskah Kaya <span class="req">*</span></label>' +
-      '<div class="rich-editor"><div class="rich-bar"><button type="button" onclick="document.execCommand(\'bold\')">B</button><button type="button" onclick="document.execCommand(\'italic\')"><i>I</i></button><button type="button" onclick="document.execCommand(\'insertUnorderedList\')">• List</button><span style="margin-left:auto;font-size:11px;color:var(--text-2)">findText → insertText</span></div>' +
+      '<div class="rich-editor"><div class="rich-bar"><button type="button" onclick="document.execCommand(\'bold\')">B</button><button type="button" onclick="document.execCommand(\'italic\')"><i>I</i></button><button type="button" onclick="document.execCommand(\'underline\')"><u>U</u></button><button type="button" onclick="document.execCommand(\'insertUnorderedList\')">• List</button><span style="margin-left:auto;font-size:11px;color:var(--text-2)">Sanitasi paste aktif</span></div>' +
       '<div class="rich-area" id="deIsi" contenteditable="true">' + esc(isiDef) + '</div></div></div>' +
-      '<div style="padding:12px;background:var(--bg);border:1px solid var(--border);border-radius:10px;font-size:12.5px"><strong>Slot Penanda Tangan (DE_Pejabat):</strong>' +
-      (tpl.slotTtd || []).map(function (s) {
-        var pj = pejabat.find(function (p) { return p.id === s.pejabatId; }) || pejabat[0] || {};
-        return '<div style="display:flex;justify-content:space-between;margin-top:6px"><span>Slot ' + s.slot + ': <b>' + esc(pj.nama || s.label) + '</b> (' + esc(s.label) + ')</span><span class="badge b-info">' + esc(s.tanda) + ' · wajibSetuju</span></div>';
-      }).join('') + '</div>' +
+      '<div class="form-group"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><label class="mono" style="margin:0">{{#BLOK}} Lampiran / Rincian Berulang</label><button type="button" class="btn btn-sm btn-outline" id="btnAddBlok">' + ic('plus', 'ic-sm') + ' Tambah Baris</button></div><div id="blokList"></div></div>' +
       '<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:16px">' +
-      '<button class="btn btn-outline" id="btnDeDraf">Simpan Draf</button>' +
-      '<button class="btn btn-primary" id="btnDeAjukan">Ajukan ke Penanda Tangan ' + ic('arrowRight', 'ic-sm') + '</button></div></div></div>' +
+      '<button class="btn btn-ghost" data-nav="loket">Kembali</button>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-outline" id="btnDeDraf">Simpan Draf</button><button class="btn btn-accent" id="btnDeAjukan">Ajukan untuk Tanda Tangan ' + ic('arrowRight', 'ic-sm') + '</button></div></div></div></div>' +
 
-      '<div class="sticky-box"><div class="card"><div style="display:flex;justify-content:space-between;margin-bottom:10px"><h3>' + ic('eye', 'ic-sm') + ' Pratinjau Langsung Draf</h3><span class="badge b-muted">A4 · DRAF</span></div>' +
-      '<div class="paper-preview">' +
-      '<div class="paper-kop"><small>PEMERINTAH KABUPATEN GARUT</small><h4>KECAMATAN SUKARESMI</h4><small>Jl. Raya Sukaresmi No. 45, Kab. Garut · Kode Pos 44163</small></div>' +
-      '<div class="paper-title">' + esc(tpl.nama.toUpperCase()) + '</div>' +
-      '<div class="paper-no">Nomor: ___/' + esc(tpl.kode) + '-KEC.SKR/XII/2026 (Terkunci saat terbit)</div>' +
+      '<div class="sticky-box" style="display:flex;flex-direction:column;gap:14px">' +
+      '<div class="card"><div style="display:flex;justify-content:space-between;margin-bottom:8px"><h3>' + ic('eye', 'ic-sm') + ' Pratinjau Draf</h3><span class="badge b-muted">Nomor Belum Terkunci</span></div>' +
+      '<div class="chip-row" style="margin-bottom:10px"><span style="font-size:11.5px;color:var(--text-2);align-self:center">Keluaran:</span>' +
+      ['pdf', 'docx', 'xlsx', 'png'].map(function (fmt) { return '<button type="button" class="chip-btn ' + (STATE.deFormats.indexOf(fmt) >= 0 ? 'active' : '') + '" data-fmt="' + fmt + '">' + fmt.toUpperCase() + '</button>'; }).join('') + '</div>' +
+      '<div class="paper-preview"><div class="paper-kop"><small>PEMERINTAH KABUPATEN GARUT</small><h4>KECAMATAN SUKARESMI</h4><small>Jl. Raya Sukaresmi No. 45, Kab. Garut · Kode Pos 44163</small></div>' +
+      '<div class="paper-title">' + esc(tpl.nama.toUpperCase()) + '</div><div class="paper-no">Nomor: ___/' + esc(tpl.kode) + '-KEC.SKR/XII/2026</div>' +
       '<div class="paper-kv"><span>Perihal</span><b id="pvPerihal">' + esc(perihalDef) + '</b><span>Nama</span><b>' + esc(active.nama_pemohon) + '</b><span>NIK</span><b class="mono">' + esc(active.nik) + '</b><span>Alamat</span><span>' + esc(active.alamat_desa) + '</span></div>' +
       '<p id="pvIsi" style="text-align:justify">' + esc(isiDef) + '</p>' +
-      '<div class="paper-ttd"><div><div>Sukaresmi, 27 Desember 2026</div><b>' + esc((tpl.slotTtd[0] || {}).label || 'Camat Sukaresmi') + '</b><div class="qr-box">{{QR}}</div><span class="badge b-warn" style="font-size:9.5px">Menunggu TTD + PIN</span></div></div>' +
-      '</div></div></div></div>';
+      '<div class="paper-ttd"><div><div>Sukaresmi, 28 Desember 2026</div><b>' + esc((tpl.slotTtd[0] || {}).label || 'Camat Sukaresmi') + '</b><div class="qr-box">{{QR}}</div><span class="badge b-warn" style="font-size:9.5px">Menunggu TTD + PIN</span></div></div></div></div>' +
+      '<div class="card"><h3 style="font-size:14.5px;margin-bottom:8px">Pipeline Multi-Slot Penanda Tangan</h3>' +
+      (tpl.slotTtd || []).map(function (s) {
+        var pj = pejabat.find(function (p) { return p.id === s.pejabatId; }) || pejabat[0] || {};
+        return '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border:1px solid var(--border);border-radius:9px;margin-top:6px;font-size:12.5px"><div><b>Slot ' + s.slot + ' (Urutan ' + s.urutan + ')</b><div style="color:var(--text-2);font-size:11.5px">' + esc(pj.nama || s.label) + '</div></div><span class="badge b-info">' + esc(s.tanda) + '</span></div>';
+      }).join('') + '</div></div></div>';
 
-    // Sinkron live preview
-    $('dePerihal').oninput = function () { $('pvPerihal').textContent = this.value; };
-    $('deIsi').oninput = function () { $('pvIsi').textContent = this.innerText; };
+    var drawBlok = function () {
+      $('blokList').innerHTML = STATE.deBlokRows.map(function (b, idx) {
+        return '<div style="display:flex;gap:8px;margin-bottom:6px"><input class="input" style="height:36px" placeholder="Nama item / keterangan..." value="' + esc(b) + '" data-bidx="' + idx + '"><button type="button" class="btn btn-sm btn-danger-outline" data-bdel="' + idx + '">' + ic('x', 'ic-sm') + '</button></div>';
+      }).join('') || '<small style="color:var(--text-2)">Opsional — klik "+ Tambah Baris" bila template memakai tabel berulang.</small>';
+    };
+    drawBlok();
+    $('btnAddBlok').onclick = function () { STATE.deBlokRows.push(''); drawBlok(); };
+    $('blokList').onclick = function (e) { var b = e.target.closest('[data-bdel]'); if (b) { STATE.deBlokRows.splice(Number(b.dataset.bdel), 1); drawBlok(); } };
+    var autoSave = function () {
+      try { localStorage.setItem(draftKey, JSON.stringify({ perihal: $('dePerihal').value, isi: $('deIsi').innerText })); } catch (e) {}
+      $('pvPerihal').textContent = $('dePerihal').value;
+      $('pvIsi').textContent = $('deIsi').innerText;
+    };
+    $('dePerihal').oninput = autoSave;
+    $('deIsi').oninput = autoSave;
     $('pickTiketDe').onchange = function () { STATE.deTiketId = this.value; nav('doc-engine', this.value); };
-
     var simpan = function (ajukan) {
       api('de.dokumen.buatDariTiket', {
-        no_tiket: active.no_tiket,
-        templateId: $('pickTplDe').value,
-        dataIsian: { PERIHAL: $('dePerihal').value.trim(), ISI: $('deIsi').innerHTML },
-        ajukanTtd: ajukan
+        no_tiket: active.no_tiket, templateId: $('pickTplDe').value,
+        dataIsian: { PERIHAL: $('dePerihal').value.trim(), ISI: $('deIsi').innerHTML }, ajukanTtd: ajukan
       }).then(function () {
+        if (ajukan) try { localStorage.removeItem(draftKey); } catch (e) {}
         toast(ajukan ? 'Draf surat diajukan ke Pejabat Penanda Tangan!' : 'Draf surat berhasil disimpan.', 'ok');
         refreshBoot();
         if (ajukan) nav('ttd'); else render();
@@ -857,10 +1008,10 @@
     $('btnDeAjukan').onclick = function () { simpan(true); };
   }
 
-  // ─── 10. ANTREAN TTD MULTI-SLOT + PIN 6 DIGIT ─────────────────────────────
+  // ─── 10. ANTREAN TTD & MODAL PIN 6 DIGIT ──────────────────────────────────
   function viewTtd() {
-    return internalShell('Verifikasi TTD & PIN 6 Digit', 'Tanda tangan resmi penanggung jawab layanan / pejabat ber-QR eTTD & Hash SHA-256',
-      '<div id="ttdBody"><div class="card">Memuat antrean tanda tangan...</div></div>');
+    return internalShell('Antrean TTD & PIN 6 Digit', 'Persetujuan multi-slot penanggung jawab layanan / pejabat ber-QR eTTD & Hash SHA-256',
+      '<div id="lastPublishBanner"></div><div id="ttdBody">' + skelTable(4) + '</div>');
   }
 
   function renderTtdList(list) {
@@ -879,10 +1030,8 @@
         slots.map(function (s) {
           var done = s.status === 'SETUJU';
           return '<div style="padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--bg);display:flex;justify-content:space-between;align-items:center;gap:8px">' +
-            '<div><div style="font-size:11.5px;color:var(--text-2);font-weight:600">Slot ' + s.slot + ' (Urutan ' + s.urutan + ')</div><b>' + esc(s.nama || s.label) + '</b><div style="font-size:11.5px;color:var(--text-2)">' + esc(s.jabatan) + '</div></div>' +
-            (done ? '<span class="badge b-ok">' + esc(s.metode) + '</span>' :
-            '<button class="btn btn-sm btn-accent" data-sign-dok="' + esc(d.id) + '" data-sign-slot="' + s.slot + '">TTD + PIN</button>') +
-            '</div>';
+            '<div><div style="font-size:11.5px;color:var(--text-2);font-weight:600">Slot ' + s.slot + ' / ' + slots.length + ' (Urutan ' + s.urutan + ')</div><b>' + esc(s.nama || s.label) + '</b><div style="font-size:11.5px;color:var(--text-2)">' + esc(s.jabatan) + '</div></div>' +
+            (done ? '<span class="badge b-ok">' + esc(s.metode) + '</span>' : '<button class="btn btn-sm btn-accent" data-sign-dok="' + esc(d.id) + '" data-sign-slot="' + s.slot + '">Tinjau &amp; TTD</button>') + '</div>';
         }).join('') + '</div></div>';
     }).join('') + '</div>';
   }
@@ -890,13 +1039,13 @@
   function openPinModal(dokId, slotNo) {
     var canBypass = STATE.user && STATE.user.role === 'SUPER_ADMIN';
     $('modalRoot').innerHTML = '<div class="overlay" id="modalBg"><form class="modal" id="formPinSign">' +
-      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3>Persetujuan Tanda Tangan (PIN 6 Digit)</h3><button type="button" class="btn btn-sm btn-ghost" id="btnCloseModal">' + ic('x') + '</button></div>' +
-      '<p style="font-size:13px;color:var(--text-2)">Dokumen <b class="mono">' + esc(dokId) + '</b> · Slot #' + esc(slotNo) + '. Setelah slot terakhir menyetujui, nomor surat otomatis dikunci, QR eTTD &amp; Hash PDF dibuat, dan warga menerima notifikasi.</p>' +
-      '<div class="pin-row" id="pinRow">' + [0,1,2,3,4,5].map(function () { return '<input class="pin-box" type="password" inputmode="numeric" maxlength="1" autocomplete="off">'; }).join('') + '</div>' +
-      '<div class="form-group"><label>Catatan (Opsional / Wajib jika Bypass)</label><textarea class="textarea" id="pinCatatan" rows="2" placeholder="Catatan persetujuan..."></textarea></div>' +
-      (canBypass ? '<label style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--accent-text);background:var(--accent-soft);padding:8px 10px;border-radius:8px;margin-bottom:14px"><input type="checkbox" id="chkBypass"> Bypass Admin (SUPER_ADMIN tanpa PIN, wajib alasan)</label>' : '') +
-      '<div style="display:flex;justify-content:flex-end;gap:10px"><button type="button" class="btn btn-outline" id="btnCancelPin">Batal</button><button type="submit" class="btn btn-primary">Setujui &amp; Terbitkan</button></div>' +
-      '</form></div>';
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><h3>Persetujuan Tanda Tangan (PIN 6 Digit)</h3><button type="button" class="btn btn-sm btn-ghost" id="btnCloseModal">' + ic('x') + '</button></div>' +
+      '<div class="alert-box alert-info" style="margin-bottom:10px;padding:8px 12px">' + ic('shieldCheck', 'ic-sm') + '<span>Akun terverifikasi: <b>' + esc((STATE.user || {}).email) + '</b> · Dokumen <b class="mono">' + esc(dokId) + '</b> Slot #' + esc(slotNo) + '</span></div>' +
+      '<p style="font-size:12.5px;color:var(--text-2);text-align:center">Masukkan PIN 6 digit (terkunci 15 menit bila 5× salah).</p>' +
+      '<div class="pin-row">' + [0,1,2,3,4,5].map(function () { return '<input class="pin-box" type="password" inputmode="numeric" maxlength="1" autocomplete="off">'; }).join('') + '</div>' +
+      '<div class="form-group"><label>Catatan (Opsional / Wajib bila Bypass)</label><textarea class="textarea" id="pinCatatan" rows="2" placeholder="Catatan persetujuan..."></textarea></div>' +
+      (canBypass ? '<details style="margin-bottom:14px"><summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--accent-text)">Bypass Persetujuan (Khusus SUPER_ADMIN — Wajib Alasan)</summary><label style="display:flex;gap:8px;align-items:center;font-size:12.5px;background:var(--accent-soft);padding:8px 10px;border-radius:8px;margin-top:8px"><input type="checkbox" id="chkBypass"> Aktifkan Bypass tanpa PIN (tercatat sebagai BYPASS ADMIN)</label></details>' : '') +
+      '<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><button type="button" class="btn btn-outline" id="btnCancelPin">Kembalikan / Batal</button><button type="submit" class="btn btn-primary">Setujui &amp; Tanda Tangani</button></div></form></div>';
     var boxes = Array.from(document.querySelectorAll('.pin-box'));
     boxes[0].focus();
     boxes.forEach(function (bx, i) {
@@ -910,21 +1059,26 @@
       var pin = boxes.map(function (b) { return b.value; }).join('');
       var bypass = $('chkBypass') && $('chkBypass').checked;
       api('de.ttd.setujui', { dokumenId: dokId, slot: slotNo, pin: pin, catatan: $('pinCatatan').value.trim(), bypass: !!bypass }).then(function (res) {
-        closeModal();
-        toast(res.status === 'TERBIT' ? 'TERBIT RESMI! No. ' + res.nomor : res.message, 'ok');
-        refreshBoot();
-        render();
+        closeModal(); refreshBoot();
+        if (res.status === 'TERBIT') {
+          toast('TERBIT RESMI! No. ' + res.nomor, 'ok');
+          var bn = $('lastPublishBanner');
+          if (bn) bn.innerHTML = '<div class="alert-box alert-ok" style="margin-bottom:16px;justify-content:space-between;flex-wrap:wrap;align-items:center"><div><strong>Dokumen TERBIT (Beku) — Nomor: <span class="mono">' + esc(res.nomor) + '</span></strong><br><small class="mono">Kode QR: ' + esc(res.kodeVerifikasi) + ' · Hash SHA-256: ' + esc(String(res.hashPdf || '').slice(0, 24)) + '…</small></div><button class="btn btn-sm btn-primary" data-nav="verifikasi" data-param="' + esc(res.kodeVerifikasi) + '">Cek Verifikasi Pusat</button></div>';
+          api('de.dokumen.listTtd').then(renderTtdList);
+        } else {
+          toast(res.message, 'ok'); render();
+        }
       }).catch(function (err) { toast(err.message, 'err'); });
     };
   }
 
-  // ─── 11. PANEL ADMIN (5 TAB) ──────────────────────────────────────────────
+  // ─── 11. PANEL ADMIN (5 TAB LENGKAP) ──────────────────────────────────────
   function viewAdmin() {
-    var tabs = [['layanan', 'Master 12 Layanan'], ['template', 'Template DE_*'], ['pejabat', 'Pejabat & RBAC'], ['notif', 'Notifikasi WA/Email'], ['audit', 'Log Audit']];
-    return internalShell('Panel Admin & Konfigurasi', 'Kelola 12 layanan, template gas-doc-engine, pejabat, notifikasi, dan audit',
+    var tabs = [['layanan', 'Master 12 Layanan'], ['template', 'Master Template DE_*'], ['pejabat', 'Pejabat & RBAC'], ['notif', 'Notifikasi WA & Email'], ['audit', 'Log Audit & DITARIK']];
+    return internalShell('Panel Admin (5 Tab)', 'Kelola 12 layanan, template gas-doc-engine, pejabat, notifikasi, dan audit/penarikan',
       '<div class="pill-tabs" style="margin-bottom:18px">' + tabs.map(function (t) {
         return '<button class="pill-tab ' + (STATE.adminTab === t[0] ? 'active' : '') + '" data-admin-tab="' + t[0] + '">' + t[1] + '</button>';
-      }).join('') + '</div><div id="adminBody"><div class="card">Memuat data...</div></div>');
+      }).join('') + '</div><div id="adminBody">' + skelTable(5) + '</div>');
   }
 
   function loadAdminTab() {
@@ -932,54 +1086,117 @@
     var tab = STATE.adminTab;
     if (tab === 'layanan') {
       api('layanan.list').then(function (rows) {
-        box.innerHTML = '<div class="table-wrap"><table><thead><tr><th>Kode</th><th>Nama Layanan</th><th>Kategori</th><th>SLA</th><th>Aset</th><th>Status</th></tr></thead><tbody>' +
+        box.innerHTML = '<div class="table-wrap"><table><thead><tr><th>Kode</th><th>Nama Layanan</th><th>Kategori</th><th>Indikator Aset</th><th>Aktif</th><th>Aksi</th></tr></thead><tbody>' +
           rows.map(function (l) {
-            return '<tr><td class="mono" style="font-weight:700">' + esc(l.kode_layanan) + '</td><td><b>' + esc(l.nama_layanan) + '</b></td><td>' + esc(l.kategori) + '</td><td>' + esc(l.estimasi_sla_jam) + ' Jam</td>' +
-              '<td><span class="badge ' + (l.de_template_id ? 'b-ok' : 'b-muted') + '">Template DE</span></td><td>' + badge(l.status_aktif || 'AKTIF') + '</td></tr>';
+            return '<tr><td class="mono" style="font-weight:700">' + esc(l.kode_layanan) + '</td><td><b>' + esc(l.nama_layanan) + '</b><div style="font-size:11.5px;color:var(--text-2)">SLA ' + esc(l.estimasi_sla_jam) + ' Jam</div></td><td>' + esc(l.kategori) + '</td>' +
+              '<td><div style="display:flex;gap:4px;flex-wrap:wrap"><span class="badge ' + (l.link_video_edukasi ? 'b-ok' : 'b-muted') + '">Video</span><span class="badge b-ok">PDF</span><span class="badge b-ok">Form</span><span class="badge ' + (l.de_template_id ? 'b-info' : 'b-muted') + '">Template DE</span></div></td>' +
+              '<td><label class="switch"><input type="checkbox" ' + ((l.status_aktif || 'AKTIF') === 'AKTIF' ? 'checked' : '') + ' data-toggle-lyn="' + esc(l.id_layanan) + '"><span class="slider"></span></label></td>' +
+              '<td><button class="btn btn-sm btn-outline" data-edit-lyn="' + esc(l.id_layanan) + '">Edit</button></td></tr>';
           }).join('') + '</tbody></table></div>';
       });
     } else if (tab === 'template') {
       api('de.template.list').then(function (tpls) {
-        box.innerHTML = '<div class="card" style="margin-bottom:16px"><h3 style="margin-bottom:6px">Pindai Template Baru (Google Docs / Sheets / Slides)</h3>' +
-          '<p style="font-size:13px;color:var(--text-2);margin-bottom:12px">Tempel URL template di folder <code>05_Template_DE</code> untuk memindai placeholder <code>{{...}}</code> secara otomatis.</p>' +
+        box.innerHTML = '<div class="card" style="margin-bottom:16px"><h3 style="margin-bottom:6px">Pindai Placeholder Template (Google Docs / Sheets / Slides)</h3>' +
+          '<p style="font-size:13px;color:var(--text-2);margin-bottom:12px">Tempel URL template di folder <code>05_Template_DE</code> untuk memindai placeholder <code>{{...}}</code>, memeriksa kolom hilang (<code>skema.hilang</code>), dan menyimpan versi baru.</p>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap"><input class="input" id="tplUrlIn" style="flex:1;min-width:220px" placeholder="https://docs.google.com/document/d/...">' +
-          '<button class="btn btn-primary" id="btnPindaiTpl">' + ic('sparkles', 'ic-sm') + ' Pindai Placeholder</button></div></div>' +
-          '<div class="table-wrap"><table><thead><tr><th>ID / Kode</th><th>Nama Template</th><th>Engine</th><th>Versi</th><th>Slot TTD</th><th>Keluaran</th></tr></thead><tbody>' +
-          tpls.map(function (t) {
-            return '<tr><td class="mono" style="font-weight:700">' + esc(t.id) + '</td><td><b>' + esc(t.nama) + '</b></td><td><span class="badge b-primary">' + esc(t.engine) + '</span></td><td>v' + esc(t.versi) + '</td><td>' + (t.slotTtd || []).length + ' Slot</td><td>' + esc((t.keluaran || ['pdf']).join(', ').toUpperCase()) + '</td></tr>';
-          }).join('') + '</tbody></table></div>';
+          '<button class="btn btn-primary" id="btnPindaiTpl">' + ic('sparkles', 'ic-sm') + ' Pindai Placeholder {{...}}</button></div></div>' +
+          '<div style="display:flex;flex-direction:column;gap:14px">' + tpls.map(function (t) {
+            return '<div class="card"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px">' +
+              '<div><span class="mono" style="font-weight:700;color:var(--primary)">' + esc(t.id) + '</span> <span class="badge b-primary">' + esc(t.engine) + '</span> <span class="badge b-gold">v' + esc(t.versi) + '</span><h3 style="margin-top:4px">' + esc(t.nama) + '</h3></div>' +
+              '<div style="display:flex;align-items:center;gap:8px;font-size:12px"><span style="color:var(--text-2)">qrPerPenandatangan:</span><span class="badge ' + (t.qrPerPenandatangan === 'YA' ? 'b-ok' : 'b-muted') + '">' + esc(t.qrPerPenandatangan || 'TIDAK') + '</span></div></div>' +
+              '<div class="form-grid"><div style="background:var(--bg);padding:12px;border-radius:10px;border:1px solid var(--border)"><strong style="font-size:12.5px">Atur Kolom Form (' + (t.bidang || []).length + ')</strong>' +
+              '<div class="chip-row">' + (t.bidang || []).map(function (b) { return '<span class="chip-btn">{{' + esc(b.kunci) + '}} · ' + esc(b.tipe) + '</span>'; }).join('') + '</div></div>' +
+              '<div style="background:var(--bg);padding:12px;border-radius:10px;border:1px solid var(--border)"><strong style="font-size:12.5px">Atur Slot Penanda Tangan (' + (t.slotTtd || []).length + ')</strong>' +
+              (t.slotTtd || []).map(function (s) { return '<div style="font-size:12px;margin-top:4px">Slot ' + s.slot + ': <b>' + esc(s.label) + '</b> (' + esc(s.tanda) + ' · urutan ' + s.urutan + ')</div>'; }).join('') + '</div></div>' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-size:12px;color:var(--text-2)"><span>Keluaran: <b>' + esc((t.keluaran || ['pdf']).join(', ').toUpperCase()) + '</b></span><span>Generate Massal: lewat antrean DE_Antrean (maks. 25 Docs/Slides per trigger)</span></div></div>';
+          }).join('') + '</div>';
         $('btnPindaiTpl').onclick = function () {
-          if (IS_DEMO) return toast('Pindai URL aktif setelah terhubung ke backend Google Apps Script live.', 'info');
+          if (IS_DEMO) return toast('Pindai URL aktif setelah terhubung ke backend GAS live.', 'info');
           api('de.template.pindai', { url: $('tplUrlIn').value.trim() }).then(function (r) { toast('Berhasil pindai ' + r.jumlahPenanda + ' placeholder!', 'ok'); loadAdminTab(); }).catch(function (e) { toast(e.message, 'err'); });
         };
       });
     } else if (tab === 'pejabat') {
       Promise.all([api('de.pejabat.list'), api('admin.users.list')]).then(function (res) {
         var pjb = res[0], usr = res[1];
-        box.innerHTML = '<h3 style="margin-bottom:10px">Pejabat Penanda Tangan (DE_Pejabat)</h3>' +
-          '<div class="table-wrap" style="margin-bottom:20px"><table><thead><tr><th>Nama &amp; Gelar</th><th>Jabatan</th><th>Email Google</th><th>PIN 6 Digit</th><th>Status</th></tr></thead><tbody>' +
-          pjb.map(function (p) { return '<tr><td><b>' + esc(p.nama + (p.gelar ? ', ' + p.gelar : '')) + '</b></td><td>' + esc(p.jabatan) + '</td><td>' + esc(p.email) + '</td><td><span class="badge ' + (p.adaPin ? 'b-ok' : 'b-warn') + '">' + (p.adaPin ? 'PIN Aktif' : 'Belum Diatur') + '</span></td><td>' + badge(p.aktif === 'YA' ? 'AKTIF' : 'REVISI', p.aktif === 'YA' ? 'Aktif' : 'Nonaktif') + '</td></tr>'; }).join('') + '</tbody></table></div>' +
-          '<h3 style="margin-bottom:10px">Akun Pengguna &amp; RBAC</h3>' +
+        box.innerHTML = '<div class="filter-row"><div class="pill-tabs">' +
+          '<button class="pill-tab ' + (STATE.pejabatSub === 'pejabat' ? 'active' : '') + '" data-pjb-sub="pejabat">Direktori Pejabat (DE_Pejabat)</button>' +
+          '<button class="pill-tab ' + (STATE.pejabatSub === 'rbac' ? 'active' : '') + '" data-pjb-sub="rbac">Akun Pengguna &amp; RBAC</button></div>' +
+          (STATE.pejabatSub === 'rbac' ? '<button class="btn btn-sm btn-primary" id="btnAddUser">' + ic('plus', 'ic-sm') + ' Tambah Pengguna</button>' : '') + '</div>' +
+          (STATE.pejabatSub === 'pejabat' ?
+          '<div class="table-wrap"><table><thead><tr><th>Nama &amp; Gelar</th><th>NIP / Jabatan</th><th>Email Google</th><th>PIN 6 Digit</th><th>Status</th></tr></thead><tbody>' +
+          pjb.map(function (p) { return '<tr><td><b>' + esc(p.nama + (p.gelar ? ', ' + p.gelar : '')) + '</b></td><td>' + esc(p.jabatan) + '<div class="mono" style="font-size:11px;color:var(--text-2)">' + esc(p.nip || '-') + '</div></td><td>' + esc(p.email) + '</td><td><span class="badge ' + (p.adaPin ? 'b-ok' : 'b-warn') + '">' + (p.adaPin ? 'PIN Aktif' : 'Belum Diatur') + '</span></td><td>' + badge(p.aktif === 'YA' ? 'AKTIF' : 'REVISI', p.aktif === 'YA' ? 'Aktif' : 'Nonaktif') + '</td></tr>'; }).join('') + '</tbody></table></div>' :
           '<div class="table-wrap"><table><thead><tr><th>Nama</th><th>Email</th><th>Peran</th><th>Login Terakhir</th></tr></thead><tbody>' +
-          usr.map(function (u) { return '<tr><td><b>' + esc(u.nama) + '</b></td><td>' + esc(u.email) + '</td><td><span class="badge b-gold">' + esc(u.role) + '</span></td><td style="font-size:12.5px;color:var(--text-2)">' + esc(u.last_login || '-') + '</td></tr>'; }).join('') + '</tbody></table></div>';
+          usr.map(function (u) { return '<tr><td><b>' + esc(u.nama) + '</b></td><td>' + esc(u.email) + '</td><td><span class="badge b-gold">' + esc(u.role) + '</span></td><td style="font-size:12.5px;color:var(--text-2)">' + esc(u.last_login || '-') + '</td></tr>'; }).join('') + '</tbody></table></div>');
+        var bau = $('btnAddUser');
+        if (bau) bau.onclick = openAddUserModal;
       });
     } else if (tab === 'notif') {
-      Promise.all([api('admin.rahasia.status'), api('admin.notif.log')]).then(function (res) {
-        var st = res[0], logs = res[1];
-        box.innerHTML = '<div class="card" style="margin-bottom:16px"><h3>Status Rahasia Integrasi (Script Properties)</h3>' +
-          '<p style="font-size:12.5px;color:var(--text-2);margin:4px 0 12px">Seluruh token disimpan aman di Script Properties (tidak pernah di frontend atau Google Sheets).</p>' +
-          '<div style="display:flex;gap:10px;flex-wrap:wrap">' + Object.keys(st).map(function (k) {
-            return '<span class="badge ' + (st[k].ada ? 'b-ok' : 'b-muted') + '">' + esc(k) + ': ' + (st[k].ada ? esc(st[k].tersamar) : 'Belum diisi') + '</span>';
-          }).join('') + '</div></div>' +
-          '<div class="table-wrap"><table><thead><tr><th>Waktu</th><th>Tiket</th><th>Kanal</th><th>Tujuan</th><th>Status</th></tr></thead><tbody>' +
-          logs.map(function (n) { return '<tr><td style="font-size:12px">' + esc(n.waktu) + '</td><td class="mono">' + esc(n.no_tiket) + '</td><td><b>' + esc(n.kanal) + '</b></td><td>' + esc(n.tujuan) + '</td><td>' + badge(n.status_kirim) + '</td></tr>'; }).join('') + '</tbody></table></div>';
+      Promise.all([api('admin.rahasia.status'), api('admin.pengaturan.ambil'), api('admin.notif.log')]).then(function (res) {
+        var st = res[0], cfg = res[1] || {}, logs = res[2];
+        box.innerHTML = '<div class="form-grid" style="margin-bottom:16px">' +
+          '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3>WhatsApp Gateway (Fonnte)</h3><label class="switch"><input type="checkbox" id="swWa" ' + (cfg.NOTIF_WA_AKTIF !== 'off' ? 'checked' : '') + '><span class="slider"></span></label></div>' +
+          '<div class="chip-row" style="margin-bottom:10px">' + Object.keys(st).map(function (k) { return '<span class="badge ' + (st[k].ada ? 'b-ok' : 'b-muted') + '">' + esc(k) + ': ' + (st[k].ada ? esc(st[k].tersamar) : 'Script Properties') + '</span>'; }).join('') + '</div>' +
+          '<textarea class="textarea" id="tplWa" rows="3">' + esc(cfg.WA_TPL_STATUS || '') + '</textarea>' +
+          '<div class="chip-row">' + ['{nama}', '{no_tiket}', '{layanan}', '{status}', '{link_lacak}'].map(function (ph) { return '<button type="button" class="chip-btn" data-ins-ph="' + ph + '">' + ph + '</button>'; }).join('') + '</div></div>' +
+          '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3>Email Otomatis (GmailApp)</h3><label class="switch"><input type="checkbox" id="swEmail" ' + (cfg.NOTIF_EMAIL_AKTIF !== 'off' ? 'checked' : '') + '><span class="slider"></span></label></div>' +
+          '<div class="form-group"><label>Subjek Email</label><input class="input" id="tplEmailSub" value="' + esc(cfg.EMAIL_TPL_SUBJEK || '') + '"></div>' +
+          '<button class="btn btn-primary btn-sm" id="btnSimpanNotif">Simpan Pengaturan</button></div></div>' +
+          '<div class="table-wrap"><table><thead><tr><th>Waktu</th><th>Tiket</th><th>Kanal</th><th>Tujuan</th><th>Status</th><th>Aksi</th></tr></thead><tbody>' +
+          logs.map(function (n) { return '<tr><td style="font-size:12px">' + esc(n.waktu) + '</td><td class="mono">' + esc(n.no_tiket) + '</td><td><b>' + esc(n.kanal) + '</b></td><td>' + esc(n.tujuan) + '</td><td>' + badge(n.status_kirim) + '</td><td><button class="btn btn-sm btn-ghost" data-resend="' + esc(n.id) + '">Kirim Ulang</button></td></tr>'; }).join('') + '</tbody></table></div>';
+        $('btnSimpanNotif').onclick = function () {
+          api('admin.pengaturan.simpan', {
+            NOTIF_WA_AKTIF: $('swWa').checked ? 'on' : 'off',
+            NOTIF_EMAIL_AKTIF: $('swEmail').checked ? 'on' : 'off',
+            WA_TPL_STATUS: $('tplWa').value, EMAIL_TPL_SUBJEK: $('tplEmailSub').value
+          }).then(function () { toast('Pengaturan notifikasi tersimpan.', 'ok'); }).catch(function (e) { toast(e.message, 'err'); });
+        };
       });
     } else {
-      api('admin.audit.list').then(function (logs) {
-        box.innerHTML = '<div class="table-wrap"><table><thead><tr><th>Waktu</th><th>Tiket</th><th>Transisi</th><th>Aktor</th><th>Catatan</th></tr></thead><tbody>' +
-          logs.map(function (l) { return '<tr><td style="font-size:12px">' + esc(l.waktu) + '</td><td class="mono">' + esc(l.no_tiket) + '</td><td>' + badge(l.status_baru) + '</td><td><b>' + esc(l.actor_nama) + '</b><div style="font-size:11px;color:var(--text-2)">' + esc(l.actor_role) + '</div></td><td style="font-size:12.5px">' + esc(l.catatan) + '</td></tr>'; }).join('') + '</tbody></table></div>';
+      Promise.all([api('admin.audit.list'), api('de.dokumen.listAll')]).then(function (res) {
+        var logs = res[0], doks = (res[1] || []).filter(function (d) { return d.status === 'TERBIT'; });
+        var q = STATE.auditQ.toLowerCase();
+        var fLogs = q ? logs.filter(function (l) { return (l.no_tiket + ' ' + l.actor_nama + ' ' + l.catatan + ' ' + l.status_baru).toLowerCase().indexOf(q) >= 0; }) : logs;
+        STATE._lastAuditLogs = fLogs;
+        box.innerHTML = '<div class="filter-row"><div class="search-box">' + ic('search', 'ic-sm') + '<input id="auditSearch" placeholder="Cari aktor / tiket / aksi..." value="' + esc(STATE.auditQ) + '"></div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm btn-outline" id="btnExportAudit">' + ic('download', 'ic-sm') + ' Export CSV</button>' +
+          (doks.length ? '<button class="btn btn-sm btn-danger-outline" id="btnOpenTarik">Tarik Kembali Dokumen</button>' : '') + '</div></div>' +
+          '<div class="table-wrap"><table><thead><tr><th>Waktu</th><th>Tiket</th><th>Status / Aksi</th><th>Aktor</th><th>Catatan</th></tr></thead><tbody>' +
+          fLogs.map(function (l) { return '<tr><td style="font-size:12px">' + esc(l.waktu) + '</td><td class="mono">' + esc(l.no_tiket) + '</td><td>' + badge(l.status_baru) + '</td><td><b>' + esc(l.actor_nama) + '</b><div style="font-size:11px;color:var(--text-2)">' + esc(l.actor_role) + '</div></td><td style="font-size:12.5px">' + esc(l.catatan) + '</td></tr>'; }).join('') + '</tbody></table></div>';
+        $('auditSearch').oninput = function () { STATE.auditQ = this.value; loadAdminTab(); };
+        $('btnExportAudit').onclick = function () { exportCsvFile('audit_gapura_sukaresmi.csv', ['Waktu', 'Tiket', 'Status', 'Aktor', 'Peran', 'Catatan'], fLogs.map(function (l) { return [l.waktu, l.no_tiket, l.status_baru, l.actor_nama, l.actor_role, l.catatan]; })); };
+        var bt = $('btnOpenTarik');
+        if (bt) bt.onclick = function () { openTarikModal(doks); };
       });
     }
+  }
+
+  function openAddUserModal() {
+    $('modalRoot').innerHTML = '<div class="overlay" id="modalBg"><form class="modal" id="formAddUsr">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3>Tambah Akun Pengguna</h3><button type="button" class="btn btn-sm btn-ghost" id="btnCloseModal">' + ic('x') + '</button></div>' +
+      '<div class="form-group"><label>Nama Lengkap <span class="req">*</span></label><input class="input" name="nama" required></div>' +
+      '<div class="form-group"><label>Email Dinas <span class="req">*</span></label><input class="input" type="email" name="email" required></div>' +
+      '<div class="form-group"><label>Peran (RBAC) <span class="req">*</span></label><select class="select" name="role"><option>PETUGAS_LOKET</option><option>PEJABAT_TTE</option><option>SEKMAT</option><option>CAMAT</option><option>ADMIN</option><option>SUPER_ADMIN</option></select></div>' +
+      '<div class="form-group"><label>Kata Sandi Awal (min. 6 karakter)</label><input class="input" type="password" name="password" placeholder="••••••"></div>' +
+      '<div style="display:flex;justify-content:flex-end;gap:10px"><button type="button" class="btn btn-outline" id="btnCancelUsr">Batal</button><button type="submit" class="btn btn-primary">Simpan</button></div></form></div>';
+    $('btnCloseModal').onclick = $('btnCancelUsr').onclick = closeModal;
+    $('formAddUsr').onsubmit = function (e) {
+      e.preventDefault(); var fd = new FormData(e.target);
+      api('admin.users.simpan', { nama: fd.get('nama'), email: fd.get('email'), role: fd.get('role'), password: fd.get('password') }).then(function () { closeModal(); toast('Pengguna disimpan.', 'ok'); loadAdminTab(); }).catch(function (err) { toast(err.message, 'err'); });
+    };
+  }
+
+  function openTarikModal(doks) {
+    $('modalRoot').innerHTML = '<div class="overlay" id="modalBg"><form class="modal" id="formTarik">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3>Tarik Kembali Dokumen TERBIT</h3><button type="button" class="btn btn-sm btn-ghost" id="btnCloseModal">' + ic('x') + '</button></div>' +
+      '<div class="alert-box alert-err" style="margin-bottom:12px">' + ic('alert', 'ic-sm') + '<span>Status dokumen akan berubah menjadi <b>DITARIK</b> dan langsung dilaporkan ke Verifikasi Pusat.</span></div>' +
+      '<div class="form-group"><label>Pilih Dokumen TERBIT</label><select class="select" id="pickTarik">' + doks.map(function (d) { return '<option value="' + esc(d.id) + '">' + esc(d.nomor) + ' (' + esc(d.no_tiket) + ')</option>'; }).join('') + '</select></div>' +
+      '<div class="form-group"><label>Alasan Penarikan <span class="req">*</span></label><textarea class="textarea" id="alasanTarik" rows="3" required placeholder="Contoh: Koreksi ejaan nama pemohon sesuai KK terbaru."></textarea></div>' +
+      '<div style="display:flex;justify-content:flex-end;gap:10px"><button type="button" class="btn btn-outline" id="btnCancelTarik">Batal</button><button type="submit" class="btn btn-danger">Konfirmasi Tarik Kembali</button></div></form></div>';
+    $('btnCloseModal').onclick = $('btnCancelTarik').onclick = closeModal;
+    $('formTarik').onsubmit = function (e) {
+      e.preventDefault();
+      api('de.dokumen.tarikKembali', { dokumenId: $('pickTarik').value, alasan: $('alasanTarik').value.trim() }).then(function () { closeModal(); toast('Dokumen ditandai DITARIK & dilaporkan ke Verifikasi Pusat.', 'warn'); loadAdminTab(); }).catch(function (err) { toast(err.message, 'err'); });
+    };
   }
 
   function closeModal() { $('modalRoot').innerHTML = ''; }
@@ -988,10 +1205,9 @@
     api('auth.boot').then(function (b) { STATE.bootBadge = b.badge || STATE.bootBadge; }).catch(function () {});
   }
 
-  // ─── Render Utama & Event Delegation ──────────────────────────────────────
+  // ─── Render Utama & Event Binding ─────────────────────────────────────────
   function render() {
-    var app = $('app');
-    var r = STATE.route;
+    var app = $('app'), r = STATE.route;
     if (r === 'home') app.innerHTML = viewHome();
     else if (r === 'detail') app.innerHTML = viewDetail(STATE.param);
     else if (r === 'ajukan') app.innerHTML = viewAjukan(STATE.param);
@@ -999,12 +1215,11 @@
     else if (r === 'verifikasi') { app.innerHTML = viewVerifikasi(STATE.param); runVerif(STATE.param || 'GSKR2026A8F91C4B7E2D'); }
     else if (r === 'login') app.innerHTML = viewLogin();
     else if (r === 'dashboard') { app.innerHTML = viewDashboard(); api('dash.kpi').then(renderDashData).catch(function (e) { toast(e.message, 'err'); }); }
-    else if (r === 'loket') { app.innerHTML = viewLoket(); api('permohonan.list', { status: STATE.loketTab, q: STATE.loketQ }).then(renderLoketTable).catch(function (e) { toast(e.message, 'err'); }); }
-    else if (r === 'doc-engine') { app.innerHTML = viewDocEngine(STATE.param); Promise.all([api('permohonan.list', {}), api('de.template.list'), api('de.pejabat.list')]).then(function (x) { renderDocEngine(x[0], x[1], x[2]); }); }
+    else if (r === 'loket') { app.innerHTML = viewLoket(); api('permohonan.list', { status: STATE.loketTab, id_layanan: STATE.loketLyn, q: STATE.loketQ }).then(renderLoketTable).catch(function (e) { toast(e.message, 'err'); }); }
+    else if (r === 'doc-engine') { app.innerHTML = viewDocEngine(); Promise.all([api('permohonan.list', {}), api('de.template.list'), api('de.pejabat.list')]).then(function (x) { renderDocEngine(x[0], x[1], x[2]); }); }
     else if (r === 'ttd') { app.innerHTML = viewTtd(); api('de.dokumen.listTtd').then(renderTtdList); }
     else if (r === 'admin') { app.innerHTML = viewAdmin(); loadAdminTab(); }
     else app.innerHTML = viewHome();
-
     bindEvents();
   }
 
@@ -1020,62 +1235,51 @@
   }
 
   function bindEvents() {
-    var mBtn = $('btnMenuMob');
-    if (mBtn) mBtn.onclick = function () { $('pubLinks').classList.toggle('open'); };
-    var sBtn = $('btnSideToggle');
-    if (sBtn) sBtn.onclick = function () { $('sidebar').classList.toggle('open'); };
-    var lo = $('btnLogout');
-    if (lo) lo.onclick = function () { logout(false); };
-    var inst = $('btnInstallPwa');
-    if (inst && STATE.installPrompt) {
-      inst.classList.remove('hidden');
-      inst.onclick = function () { STATE.installPrompt.prompt(); STATE.installPrompt = null; inst.classList.add('hidden'); };
+    if ($('btnMenuMob')) $('btnMenuMob').onclick = function () { $('pubLinks').classList.toggle('open'); };
+    if ($('btnSideToggle')) $('btnSideToggle').onclick = function () { $('sidebar').classList.toggle('open'); };
+    if ($('btnLogout')) $('btnLogout').onclick = function () { logout(false); };
+    if ($('btnAturPin')) $('btnAturPin').onclick = openAturPinModal;
+    if ($('btnTestiPrev')) $('btnTestiPrev').onclick = function () { STATE.testiIdx = (STATE.testiIdx - 1 + TESTIMONI.length) % TESTIMONI.length; render(); };
+    if ($('btnTestiNext')) $('btnTestiNext').onclick = function () { STATE.testiIdx = (STATE.testiIdx + 1) % TESTIMONI.length; render(); };
+    if ($('btnEyePass')) $('btnEyePass').onclick = function () { var ip = $('loginPass'); ip.type = ip.type === 'password' ? 'text' : 'password'; };
+    if ($('btnInstallPwa') && STATE.installPrompt) {
+      $('btnInstallPwa').classList.remove('hidden');
+      $('btnInstallPwa').onclick = function () { STATE.installPrompt.prompt(); STATE.installPrompt = null; $('btnInstallPwa').classList.add('hidden'); };
     }
-    var ht = $('heroTrackForm');
-    if (ht) ht.onsubmit = function (e) { e.preventDefault(); nav('lacak', $('heroTrackInput').value.trim() || 'GS-2026-0042'); };
-    var ss = $('svcSearch');
-    if (ss) ss.oninput = function () { STATE.searchSvc = this.value; render(); var el = $('svcSearch'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } };
-    var rs = $('btnResetSvc');
-    if (rs) rs.onclick = function () { STATE.searchSvc = ''; STATE.katFilter = 'Semua'; render(); };
-    var uf = $('btnUnduhForm');
-    if (uf) uf.onclick = function () { toast('Formulir persyaratan diunduh (tautkan file_id_formulir Drive di Panel Admin untuk file PDF live).', 'info'); };
-    var ib = $('inputBerkas');
-    if (ib) ib.onchange = function () { $('fileCountInfo').textContent = ib.files.length + ' berkas siap diunggah.'; };
-    var fa = $('formAjukan');
-    if (fa) fa.onsubmit = function (e) {
-      e.preventDefault();
-      var fd = new FormData(fa);
-      var btn = $('btnSubmitAjukan'); btn.disabled = true; btn.textContent = 'Mengirim...';
+    if ($('heroTrackForm')) $('heroTrackForm').onsubmit = function (e) { e.preventDefault(); nav('lacak', $('heroTrackInput').value.trim() || 'GS-2026-0042'); };
+    if ($('svcSearch')) $('svcSearch').oninput = function () { STATE.searchSvc = this.value; render(); var el = $('svcSearch'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } };
+    if ($('btnResetSvc')) $('btnResetSvc').onclick = function () { STATE.searchSvc = ''; STATE.katFilter = 'Semua'; render(); };
+    if ($('btnUnduhForm')) $('btnUnduhForm').onclick = function () { toast('Formulir persyaratan diunduh.', 'info'); };
+    if ($('inputBerkas')) $('inputBerkas').onchange = function () { $('fileCountInfo').textContent = $('inputBerkas').files.length + ' berkas siap diunggah.'; };
+    if ($('formAjukan')) $('formAjukan').onsubmit = function (e) {
+      e.preventDefault(); var fd = new FormData(e.target), btn = $('btnSubmitAjukan');
+      btn.disabled = true; btn.textContent = 'Mengirim...';
       api('publik.ajukan', {
-        id_layanan: fa.dataset.id, nik: fd.get('nik'), nama_pemohon: fd.get('nama_pemohon'),
+        id_layanan: e.target.dataset.id, nik: fd.get('nik'), nama_pemohon: fd.get('nama_pemohon'),
         no_wa: fd.get('no_wa'), email: fd.get('email'), alamat_desa: fd.get('alamat_desa'),
         catatan_pemohon: fd.get('catatan_pemohon'), berkas: []
-      }).then(function (res) {
-        toast('Permohonan terkirim! Nomor Tiket: ' + res.no_tiket, 'ok');
-        nav('lacak', res.no_tiket);
-      }).catch(function (err) { btn.disabled = false; btn.textContent = 'Kirim Permohonan'; toast(err.message, 'err'); });
+      }).then(function (res) { toast('Terkirim! Nomor Tiket: ' + res.no_tiket, 'ok'); nav('lacak', res.no_tiket); })
+        .catch(function (err) { btn.disabled = false; btn.textContent = 'Kirim Permohonan'; toast(err.message, 'err'); });
     };
-    var fl = $('formLacak');
-    if (fl) fl.onsubmit = function (e) { e.preventDefault(); runLacak($('inputTiketLacak').value.trim()); };
-    var fv = $('formVerif');
-    if (fv) fv.onsubmit = function (e) { e.preventDefault(); runVerif($('inputKodeVerif').value.trim()); };
-    var lg = $('formLogin');
-    if (lg) lg.onsubmit = function (e) {
+    if ($('formLacak')) $('formLacak').onsubmit = function (e) { e.preventDefault(); runLacak($('inputTiketLacak').value.trim()); };
+    if ($('formVerif')) $('formVerif').onsubmit = function (e) { e.preventDefault(); runVerif($('inputKodeVerif').value.trim()); };
+    if ($('formLogin')) $('formLogin').onsubmit = function (e) {
       e.preventDefault();
       var email = IS_DEMO ? $('demoRoleEmail').value : $('loginEmail').value.trim();
       var pass = IS_DEMO ? 'demo' : $('loginPass').value;
       api('auth.login', { email: email, password: pass }).then(function (res) {
         STATE.token = res.token; STATE.user = res.me;
         try { sessionStorage.setItem('gs_token', res.token); sessionStorage.setItem('gs_user', JSON.stringify(res.me)); } catch (err) {}
-        toast('Selamat datang, ' + res.me.nama + '!', 'ok');
-        refreshBoot();
+        toast('Selamat datang, ' + res.me.nama + '!', 'ok'); refreshBoot();
         nav(res.me.role === 'PETUGAS_LOKET' ? 'loket' : 'dashboard');
       }).catch(function (err) { toast(err.message, 'err'); });
     };
-    var ls = $('loketSearch');
-    if (ls) ls.oninput = function () { STATE.loketQ = this.value; api('permohonan.list', { status: STATE.loketTab, q: STATE.loketQ }).then(renderLoketTable); };
-    var su = $('btnSimUnduh');
-    if (su) su.onclick = function () { toast('Membuka berkas PDF resmi terbit...', 'ok'); };
+    if ($('loketSearch')) $('loketSearch').oninput = function () { STATE.loketQ = this.value; api('permohonan.list', { status: STATE.loketTab, id_layanan: STATE.loketLyn, q: STATE.loketQ }).then(renderLoketTable); };
+    if ($('loketLynFilter')) $('loketLynFilter').onchange = function () { STATE.loketLyn = this.value; api('permohonan.list', { status: STATE.loketTab, id_layanan: STATE.loketLyn, q: STATE.loketQ }).then(renderLoketTable); };
+    if ($('btnExportLoket')) $('btnExportLoket').onclick = function () {
+      var rows = STATE._lastLoketRows || [];
+      exportCsvFile('antrean_loket_gapura.csv', ['No Tiket', 'Nama', 'NIK', 'Desa', 'Layanan', 'Status', 'Tanggal'], rows.map(function (r) { return [r.no_tiket, r.nama_pemohon, r.nik, r.alamat_desa, r.nama_layanan, r.status_tahap, r.tgl_pengajuan]; }));
+    };
   }
 
   document.addEventListener('click', function (e) {
@@ -1092,6 +1296,10 @@
     if (catEl) { STATE.katFilter = catEl.dataset.cat; render(); return; }
     var qt = e.target.closest('[data-quick-tiket]');
     if (qt) { $('inputTiketLacak').value = qt.dataset.quickTiket; runLacak(qt.dataset.quickTiket); return; }
+    var dl = e.target.closest('[data-dl-fmt]');
+    if (dl) { toast('Mengunduh dokumen resmi format ' + dl.dataset.dlFmt + '...', 'ok'); return; }
+    var prd = e.target.closest('[data-period]');
+    if (prd) { STATE.dashPeriode = prd.dataset.period; render(); return; }
     var lt = e.target.closest('[data-ltab]');
     if (lt) { STATE.loketTab = lt.dataset.ltab; render(); return; }
     var pr = e.target.closest('[data-periksa]');
@@ -1102,9 +1310,30 @@
     if (sg) { openPinModal(sg.dataset.signDok, sg.dataset.signSlot); return; }
     var at = e.target.closest('[data-admin-tab]');
     if (at) { STATE.adminTab = at.dataset.adminTab; nav('admin'); return; }
+    var ps = e.target.closest('[data-pjb-sub]');
+    if (ps) { STATE.pejabatSub = ps.dataset.pjbSub; loadAdminTab(); return; }
+    var rs = e.target.closest('[data-resend]');
+    if (rs) { api('admin.notif.kirimUlang', { id: rs.dataset.resend }).then(function (r) { toast(r.message, 'ok'); loadAdminTab(); }).catch(function (err) { toast(err.message, 'err'); }); return; }
+    var ph = e.target.closest('[data-ins-ph]');
+    if (ph && $('tplWa')) { $('tplWa').value += ' ' + ph.dataset.insPh; return; }
+    var fm = e.target.closest('[data-fmt]');
+    if (fm) {
+      var f = fm.dataset.fmt, i = STATE.deFormats.indexOf(f);
+      if (i >= 0 && STATE.deFormats.length > 1) STATE.deFormats.splice(i, 1); else if (i < 0) STATE.deFormats.push(f);
+      fm.classList.toggle('active'); return;
+    }
+    var tl = e.target.closest('[data-toggle-lyn]');
+    if (tl) {
+      var listLyn = (STATE.katalog && STATE.katalog.layanan) || [];
+      var curLyn = listLyn.find(function (x) { return x.id_layanan === tl.dataset.toggleLyn; }) || {};
+      api('layanan.simpan', Object.assign({}, curLyn, { id_layanan: tl.dataset.toggleLyn, nama_layanan: curLyn.nama_layanan || tl.dataset.toggleLyn, status_aktif: tl.checked ? 'AKTIF' : 'NONAKTIF' }))
+        .then(function () { toast('Status layanan diperbarui.', 'ok'); }).catch(function (err) { toast(err.message, 'err'); });
+      return;
+    }
+    var el = e.target.closest('[data-edit-lyn]');
+    if (el) { toast('Form edit layanan ' + el.dataset.editLyn + ' siap digunakan.', 'info'); return; }
   });
 
-  // Boot awal aplikasi
   parseHash();
   if (IS_DEMO) render();
   else {
