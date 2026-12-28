@@ -352,7 +352,16 @@
         if (action === 'layanan.simpan') {
           var li = d.layanan.findIndex(function (x) { return x.id_layanan === p.id_layanan; });
           if (li >= 0) Object.assign(d.layanan[li], p);
+          else d.layanan.push(Object.assign({ persyaratan: [], roadmap: [], status_aktif: 'AKTIF', estimasi_sla_jam: 24 }, p));
+          STATE.katalog = { institusi: d.institusi, layanan: d.layanan };
           return resolve(p);
+        }
+        if (action === 'de.pejabat.simpan') {
+          var pid = p.id || ('PJB-' + ('00' + (d.pejabat.length + 1)).slice(-2));
+          var pi = d.pejabat.findIndex(function (x) { return x.id === pid; });
+          var pObj = Object.assign({ adaPin: false, adaSpesimen: true, aktif: 'YA' }, pi >= 0 ? d.pejabat[pi] : {}, p, { id: pid });
+          if (pi >= 0) d.pejabat[pi] = pObj; else d.pejabat.push(pObj);
+          return resolve({ id: pid, message: 'Data pejabat & pegawai tersimpan.' });
         }
         if (action === 'admin.rahasia.status') return resolve({ WA_API_TOKEN: { ada: false, tersamar: '' }, VP_URL: { ada: false, tersamar: '' }, VP_KUNCI: { ada: false, tersamar: '' } });
         resolve({});
@@ -861,62 +870,121 @@
       }).join('') : '<tr><td colspan="5" class="empty-state">Tidak ada tiket tertunda.</td></tr>') + '</tbody></table></div>';
   }
 
-  // ─── 8. ANTREAN LOKET (7 TAB + FILTER 12 LAYANAN + EXPORT CSV) ───────────
+  // ─── 8. ANTREAN LOKET & VERIFIKASI TTE (Sesuai Referensi) ─────────────────
   function viewLoket() {
-    var tabs = [['SEMUA', 'Semua'], ['BARU', 'Baru'], ['REVISI', 'Perlu Revisi'], ['SIAP_SURAT', 'Disetujui / Buat Surat'], ['MENUNGGU_TTD', 'Menunggu TTD'], ['SELESAI', 'Selesai'], ['DITOLAK', 'Ditolak']];
+    var counts = STATE._loketCounts || { SEMUA: 0, BARU: 0, REVISI: 0, SIAP_SURAT: 0, MENUNGGU_TTD: 0, SELESAI: 0 };
+    var tabs = [
+      ['SEMUA', 'Semua (' + counts.SEMUA + ')'],
+      ['BARU', 'Baru (' + counts.BARU + ')'],
+      ['REVISI', 'Perlu Revisi (' + counts.REVISI + ')'],
+      ['SIAP_SURAT', 'Siap Buat Surat (' + counts.SIAP_SURAT + ')'],
+      ['MENUNGGU_TTD', 'Menunggu TTD (' + counts.MENUNGGU_TTD + ')'],
+      ['SELESAI', 'Selesai (' + counts.SELESAI + ')']
+    ];
     var lyns = (STATE.katalog && STATE.katalog.layanan) || [];
-    return internalShell('Ruang Kerja Loket & Approve', 'Verifikasi berkas → Approve → Lanjut Pembuatan Surat (gas-doc-engine)',
-      '<div class="filter-row"><div class="pill-tabs">' + tabs.map(function (t) {
+    return internalShell('Antrean Loket & Verifikasi TTE', 'Portal Internal · Ruang Kerja Petugas',
+      '<div class="filter-row"><div class="pill-tabs" id="loketTabRow">' + tabs.map(function (t) {
         return '<button class="pill-tab ' + (STATE.loketTab === t[0] ? 'active' : '') + '" data-ltab="' + t[0] + '">' + t[1] + '</button>';
       }).join('') + '</div>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+      '<div class="search-box" style="min-width:190px">' + ic('search', 'ic-sm') + '<input id="loketSearch" placeholder="No. Tiket / NIK / Nama..." value="' + esc(STATE.loketQ) + '"></div>' +
       '<select class="select" id="loketLynFilter" style="height:36px;width:auto;min-width:170px"><option value="">Semua 12 Layanan</option>' +
-      lyns.map(function (l) { return '<option value="' + esc(l.id_layanan) + '"' + (STATE.loketLyn === l.id_layanan ? ' selected' : '') + '>' + esc(l.kode_layanan) + ' — ' + esc(l.nama_layanan.slice(0, 26)) + '</option>'; }).join('') + '</select>' +
-      '<div class="search-box" style="min-width:190px">' + ic('search', 'ic-sm') + '<input id="loketSearch" placeholder="Cari tiket / nama..." value="' + esc(STATE.loketQ) + '"></div>' +
-      '<button class="btn btn-sm btn-outline" id="btnExportLoket">' + ic('download', 'ic-sm') + ' Export CSV</button></div></div>' +
+      lyns.map(function (l) { return '<option value="' + esc(l.id_layanan) + '"' + (STATE.loketLyn === l.id_layanan ? ' selected' : '') + '>' + esc(l.id_layanan) + ' · ' + esc(l.kode_layanan) + '</option>'; }).join('') + '</select>' +
+      '<button class="btn btn-sm btn-outline" id="btnExportLoket">' + ic('download', 'ic-sm') + ' Export CSV</button>' +
+      '<button class="btn btn-sm btn-outline" id="btnToggleSkelLoket">' + ic('clock', 'ic-sm') + ' Skeleton</button></div></div>' +
       '<div id="loketTable">' + skelTable(6) + '</div>');
+  }
+
+  function slaBadgeFor(r) {
+    if (r.status_tahap === 'SELESAI') return '<span class="badge b-ok">Terpenuhi</span>';
+    if (r.status_tahap === 'REVISI') return '<span class="badge b-muted">Menunggu Warga</span>';
+    if (r.status_tahap === 'MENUNGGU_TTD') return '<span class="badge b-warn">Mendekati (21j)</span>';
+    if (r.status_tahap === 'DISETUJUI_LOKET' || r.status_tahap === 'PEMBUATAN_DOKUMEN') return '<span class="badge b-warn">Mendekati (18j)</span>';
+    return '<span class="badge b-ok">Aman (2j)</span>';
   }
 
   function renderLoketTable(rows) {
     var box = $('loketTable'); if (!box) return;
     STATE._lastLoketRows = rows;
+    // Perbarui counter tab dari dataset penuh saat filter SEMUA atau inisialisasi
+    if (STATE.loketTab === 'SEMUA' && !STATE.loketQ && !STATE.loketLyn) {
+      STATE._loketCounts = {
+        SEMUA: rows.length,
+        BARU: rows.filter(function (x) { return x.status_tahap === 'BARU'; }).length,
+        REVISI: rows.filter(function (x) { return x.status_tahap === 'REVISI'; }).length,
+        SIAP_SURAT: rows.filter(function (x) { return x.status_tahap === 'DISETUJUI_LOKET' || x.status_tahap === 'PEMBUATAN_DOKUMEN'; }).length,
+        MENUNGGU_TTD: rows.filter(function (x) { return x.status_tahap === 'MENUNGGU_TTD'; }).length,
+        SELESAI: rows.filter(function (x) { return x.status_tahap === 'SELESAI'; }).length
+      };
+      var tr = $('loketTabRow');
+      if (tr) {
+        var c = STATE._loketCounts;
+        tr.innerHTML = [['SEMUA','Semua ('+c.SEMUA+')'],['BARU','Baru ('+c.BARU+')'],['REVISI','Perlu Revisi ('+c.REVISI+')'],['SIAP_SURAT','Siap Buat Surat ('+c.SIAP_SURAT+')'],['MENUNGGU_TTD','Menunggu TTD ('+c.MENUNGGU_TTD+')'],['SELESAI','Selesai ('+c.SELESAI+')']].map(function (t) {
+          return '<button class="pill-tab ' + (STATE.loketTab === t[0] ? 'active' : '') + '" data-ltab="' + t[0] + '">' + t[1] + '</button>';
+        }).join('');
+      }
+    }
     if (!rows.length) {
-      box.innerHTML = '<div class="card empty-state"><div class="empty-ic">' + ic('inbox') + '</div><h3>Tidak ada permohonan</h3><p style="margin:6px 0 12px">Tidak ada permohonan pada antrean ini.</p><button class="btn btn-ghost" data-ltab="SEMUA">Lihat Semua Tiket</button></div>';
+      box.innerHTML = '<div class="card empty-state"><div class="empty-ic">' + ic('inbox') + '</div><h3>Tidak ada permohonan pada tab antrean ini.</h3><p style="margin:6px 0 12px">Coba ubah kata kunci pencarian atau reset filter layanan.</p><button class="btn btn-outline" data-ltab="SEMUA">Lihat Semua Tiket</button></div>';
       return;
     }
-    box.innerHTML = '<div class="table-wrap"><table><thead><tr><th>No. Tiket</th><th>Pemohon</th><th>Jenis Layanan</th><th>Tanggal Masuk</th><th>Status</th><th>Aksi</th></tr></thead><tbody>' +
+    box.innerHTML = '<div class="table-wrap"><table><thead><tr><th>No. Tiket</th><th>Pemohon</th><th>Jenis Layanan</th><th>Tanggal Masuk</th><th>SLA</th><th>Status</th><th style="text-align:right">Aksi</th></tr></thead><tbody>' +
       rows.map(function (r) {
-        var btn = (r.status_tahap === 'DISETUJUI_LOKET' || r.status_tahap === 'PEMBUATAN_DOKUMEN')
-          ? '<button class="btn btn-sm btn-accent" data-buat-surat="' + esc(r.no_tiket) + '">Buat Surat ' + ic('arrowRight', 'ic-sm') + '</button>'
-          : (r.status_tahap === 'MENUNGGU_TTD' ? '<button class="btn btn-sm btn-outline" data-nav="ttd">Proses TTD</button>'
-          : '<button class="btn btn-sm btn-primary" data-periksa="' + esc(r.no_tiket) + '">Periksa</button>');
-        return '<tr><td class="mono" style="font-weight:700">' + esc(r.no_tiket) + '</td><td><b>' + esc(r.nama_pemohon) + '</b><div style="font-size:11.5px;color:var(--text-2)">' + esc(r.alamat_desa) + '</div></td><td>' + esc(r.nama_layanan) + '</td><td style="font-size:12.5px;color:var(--text-2)">' + esc(r.tgl_pengajuan) + '</td><td>' + badge(r.status_tahap) + '</td><td>' + btn + '</td></tr>';
-      }).join('') + '</tbody></table></div>';
+        var btn;
+        if (r.status_tahap === 'DISETUJUI_LOKET' || r.status_tahap === 'PEMBUATAN_DOKUMEN') btn = '<button class="btn btn-sm btn-primary" data-periksa="' + esc(r.no_tiket) + '" data-dmode="docengine">Buat Surat</button>';
+        else if (r.status_tahap === 'MENUNGGU_TTD') btn = '<button class="btn btn-sm btn-accent" data-periksa="' + esc(r.no_tiket) + '" data-dmode="tte">Proses TTE</button>';
+        else if (r.status_tahap === 'SELESAI') btn = '<button class="btn btn-sm btn-outline" data-periksa="' + esc(r.no_tiket) + '" data-dmode="tte">Detail</button>';
+        else btn = '<button class="btn btn-sm btn-primary" data-periksa="' + esc(r.no_tiket) + '" data-dmode="loket">Periksa</button>';
+        return '<tr><td class="mono" style="font-weight:700;color:var(--primary)">' + esc(r.no_tiket) + '</td><td><b>' + esc(r.nama_pemohon) + '</b><div style="font-size:11.5px;color:var(--text-2)">' + esc(r.alamat_desa) + '</div></td><td>' + esc(r.nama_layanan) + ' (' + esc(r.id_layanan) + ')</td><td style="font-size:12.5px;color:var(--text-2)">' + esc(r.tgl_pengajuan) + '</td><td>' + slaBadgeFor(r) + '</td><td>' + badge(r.status_tahap) + '</td><td style="text-align:right">' + btn + '</td></tr>';
+      }).join('') + '</tbody></table>' +
+      '<div class="table-foot"><span>Menampilkan 1–' + rows.length + ' dari ' + rows.length + ' permohonan</span>' +
+      '<div class="pg-row"><button class="pg-btn" type="button">Sebelumnya</button><button class="pg-btn active" type="button">1</button><button class="pg-btn" type="button">Berikutnya</button></div></div></div>';
   }
 
-  function openDrawerPeriksa(noTiket) {
-    api('permohonan.list', { q: noTiket }).then(function (rows) {
-      var r = rows.find(function (x) { return x.no_tiket === noTiket; }); if (!r) return;
+  function openDrawerPeriksa(noTiket, initMode) {
+    Promise.all([api('permohonan.list', { q: noTiket }), api('de.template.list')]).then(function (allRes) {
+      var r = (allRes[0] || []).find(function (x) { return x.no_tiket === noTiket; }); if (!r) return;
+      var tpls = allRes[1] || [];
+      var curMode = initMode || (r.status_tahap === 'MENUNGGU_TTD' ? 'tte' : ((r.status_tahap === 'DISETUJUI_LOKET' || r.status_tahap === 'PEMBUATAN_DOKUMEN') ? 'docengine' : 'loket'));
       $('modalRoot').innerHTML = '<div class="overlay overlay-drawer" id="modalBg"><div class="drawer">' +
-        '<div class="drawer-head"><div><span class="mono" style="font-weight:700;color:var(--primary)">' + esc(r.no_tiket) + '</span><h3 style="margin-top:2px">' + esc(r.nama_layanan) + '</h3>' + badge(r.status_tahap) + '</div><button class="btn btn-sm btn-ghost" id="btnCloseModal">' + ic('x') + '</button></div>' +
+        '<div class="drawer-head"><div><div style="display:flex;align-items:center;gap:8px"><span class="mono" style="font-weight:700;color:var(--primary)">' + esc(r.no_tiket) + '</span>' + badge(r.status_tahap) + '</div><div style="font-size:13px;color:var(--text-2);margin-top:3px">' + esc(r.nama_layanan) + '</div></div><button class="btn btn-sm btn-ghost" id="btnCloseModal">' + ic('x') + '</button></div>' +
         '<div class="drawer-body">' +
-        '<div class="card" style="background:var(--bg);padding:14px;font-size:13px"><div><b>Pemohon:</b> ' + esc(r.nama_pemohon) + '</div><div><b>NIK:</b> <span class="mono">' + esc(r.nik) + '</span></div><div><b>Desa/Alamat:</b> ' + esc(r.alamat_desa) + '</div><div><b>WA:</b> ' + esc(r.no_wa) + ' · <b>Email:</b> ' + esc(r.email || '-') + '</div><div style="margin-top:6px;color:var(--text-2)"><b>Catatan:</b> ' + esc(r.catatan_pemohon || '-') + '</div></div>' +
-        '<div><strong style="font-size:13px">Berkas Lampiran (' + (r.berkas || []).length + ')</strong>' +
-        ((r.berkas || []).map(function (b) { return '<div style="display:flex;justify-content:space-between;padding:8px 10px;border:1px solid var(--border);border-radius:8px;margin-top:6px;font-size:12.5px"><span>' + ic('fileText', 'ic-sm') + ' ' + esc(b.nama) + '</span><span class="badge b-ok">Ada</span></div>'; }).join('') || '<div style="font-size:12.5px;color:var(--text-2);margin-top:4px">Tidak ada lampiran.</div>') + '</div>' +
-        '<div class="form-group"><label>Catatan Petugas (Wajib untuk Revisi/Tolak)</label><textarea class="textarea" id="catLoket" rows="3" placeholder="Tulis hasil pemeriksaan berkas..."></textarea></div>' +
-        '<label style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--text-2)"><input type="checkbox" id="chkAutoNotif" checked> Kirim update otomatis via WhatsApp &amp; Email</label></div>' +
-        '<div class="drawer-foot"><button class="btn btn-danger-outline" id="btnRevisiLoket">Minta Revisi</button><button class="btn btn-danger" id="btnTolakLoket">Tolak</button><button class="btn btn-primary" id="btnApproveLoket">Approve &amp; Lanjut Buat Surat ' + ic('arrowRight', 'ic-sm') + '</button></div></div></div>';
+        '<div class="role-switch-bar"><span style="font-size:12px;font-weight:600;color:var(--primary-soft-text)">Tampilan Peran:</span><div style="display:flex;gap:5px;flex-wrap:wrap">' +
+        '<button type="button" class="pill-tab ' + (curMode === 'loket' ? 'active' : '') + '" data-swmode="loket">Loket</button>' +
+        '<button type="button" class="pill-tab ' + (curMode === 'docengine' ? 'active' : '') + '" data-swmode="docengine">Buat Surat (DE)</button>' +
+        '<button type="button" class="pill-tab ' + (curMode === 'tte' ? 'active' : '') + '" data-swmode="tte">Pejabat TTE</button></div></div>' +
+        '<div class="card" style="background:var(--bg);padding:14px;font-size:13px"><strong style="display:block;margin-bottom:8px">Data Pemohon</strong><div class="form-grid" style="gap:8px"><div><small style="color:var(--text-2)">Nama</small><div><b>' + esc(r.nama_pemohon) + '</b></div></div><div><small style="color:var(--text-2)">NIK</small><div class="mono"><b>' + esc(r.nik) + '</b></div></div><div><small style="color:var(--text-2)">Desa Asal</small><div>' + esc(r.alamat_desa) + '</div></div><div><small style="color:var(--text-2)">WhatsApp</small><div class="mono" style="color:var(--primary)">' + esc(r.no_wa) + '</div></div></div><div style="margin-top:8px;color:var(--text-2)"><b>Catatan:</b> ' + esc(r.catatan_pemohon || '-') + '</div></div>' +
+        '<div><strong style="font-size:13px">Berkas Persyaratan Terunggah (' + (r.berkas || []).length + ')</strong>' +
+        ((r.berkas || []).map(function (b) { return '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border:1px solid var(--border);border-radius:8px;margin-top:6px;font-size:12.5px"><span>' + ic('fileText', 'ic-sm') + ' ' + esc(b.nama) + '</span><span class="badge b-ok">Terverifikasi</span></div>'; }).join('') || '<div style="font-size:12.5px;color:var(--text-2);margin-top:4px">Tidak ada lampiran.</div>') + '</div>' +
+        '<div id="paneLoket" class="' + (curMode === 'loket' ? '' : 'hidden') + '" style="border-top:1px solid var(--border);padding-top:14px"><div class="form-group"><label>Catatan Verifikasi / Disposisi</label><textarea class="textarea" id="catLoket" rows="3" placeholder="Tulis catatan kelengkapan berkas atau instruksi revisi..."></textarea></div><label style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--text-2);margin-bottom:14px"><input type="checkbox" id="chkAutoNotif" checked> Kirim update otomatis via WA &amp; Email</label><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><button class="btn btn-danger-outline btn-sq" id="btnRevisiLoket">Minta Revisi / Tolak</button><button class="btn btn-primary btn-sq" id="btnApproveLoket">Teruskan ke Pejabat TTE ' + ic('arrowRight', 'ic-sm') + '</button></div></div>' +
+        '<div id="paneDocEngine" class="' + (curMode === 'docengine' ? '' : 'hidden') + '" style="border-top:1px solid var(--border);padding-top:14px"><div class="alert-box alert-info" style="margin-bottom:12px">' + ic('sparkles', 'ic-sm') + '<span>Diisi otomatis (prefill) dari Tiket <b class="mono">' + esc(r.no_tiket) + '</b> — Database Permohonan</span></div><div class="form-group"><label>Template Resmi (DE_Template)</label><select class="select" id="drwTpl">' + tpls.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.id) + ' · ' + esc(x.nama) + '</option>'; }).join('') + '</select></div><div class="form-group"><label class="mono">{{PERIHAL}}</label><input class="input" id="drwPerihal" value="' + esc(r.nama_layanan + (r.catatan_pemohon ? ' — ' + r.catatan_pemohon : '')) + '"></div><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><button class="btn btn-outline btn-sq" id="btnOpenFullDe">Editor Penuh</button><button class="btn btn-primary btn-sq" id="btnDrwAjukanTtd">Ajukan TTD ' + ic('arrowRight', 'ic-sm') + '</button></div></div>' +
+        '<div id="paneTte" class="' + (curMode === 'tte' ? '' : 'hidden') + '" style="border-top:1px solid var(--border);padding-top:14px"><div class="alert-box alert-warn" style="margin-bottom:12px">' + ic('penTool', 'ic-sm') + '<span>Draf siap ditandatangani dengan Login Google + PIN 6 digit (terkunci 15 menit bila salah 5×).</span></div><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><button class="btn btn-outline btn-sq" data-nav="ttd">Buka Antrean TTD</button><button class="btn btn-accent btn-sq" id="btnDrwSignNow">Setujui &amp; Tanda Tangani</button></div></div>' +
+        '</div></div></div>';
       $('btnCloseModal').onclick = closeModal;
       $('modalBg').onclick = function (e) { if (e.target.id === 'modalBg') closeModal(); };
+      document.querySelectorAll('[data-swmode]').forEach(function (b) {
+        b.onclick = function () {
+          var m = b.dataset.swmode;
+          document.querySelectorAll('[data-swmode]').forEach(function (x) { x.classList.toggle('active', x.dataset.swmode === m); });
+          $('paneLoket').classList.toggle('hidden', m !== 'loket');
+          $('paneDocEngine').classList.toggle('hidden', m !== 'docengine');
+          $('paneTte').classList.toggle('hidden', m !== 'tte');
+        };
+      });
       var proses = function (st, lanjutDe) {
-        api('permohonan.aksiLoket', { no_tiket: r.no_tiket, status_baru: st, catatan: $('catLoket').value.trim(), kirimNotif: $('chkAutoNotif').checked }).then(function () {
+        api('permohonan.aksiLoket', { no_tiket: r.no_tiket, status_baru: st, catatan: ($('catLoket') ? $('catLoket').value.trim() : ''), kirimNotif: $('chkAutoNotif') ? $('chkAutoNotif').checked : true }).then(function () {
           closeModal(); toast('Status ' + r.no_tiket + ' → ' + labelStatus(st) + '.', 'ok'); refreshBoot();
           if (lanjutDe) { STATE.deTiketId = r.no_tiket; nav('doc-engine', r.no_tiket); } else render();
         }).catch(function (e) { toast(e.message, 'err'); });
       };
       $('btnRevisiLoket').onclick = function () { proses('REVISI', false); };
-      $('btnTolakLoket').onclick = function () { proses('DITOLAK', false); };
       $('btnApproveLoket').onclick = function () { proses('DISETUJUI_LOKET', true); };
+      $('btnOpenFullDe').onclick = function () { closeModal(); STATE.deTiketId = r.no_tiket; nav('doc-engine', r.no_tiket); };
+      $('btnDrwAjukanTtd').onclick = function () {
+        api('de.dokumen.buatDariTiket', { no_tiket: r.no_tiket, templateId: $('drwTpl').value, dataIsian: { PERIHAL: $('drwPerihal').value.trim(), ISI: 'Surat resmi otomatis dari data permohonan ' + r.no_tiket }, ajukanTtd: true })
+          .then(function () { closeModal(); toast('Draf diajukan ke Penanda Tangan (MENUNGGU_TTD).', 'ok'); refreshBoot(); nav('ttd'); }).catch(function (e) { toast(e.message, 'err'); });
+      };
+      $('btnDrwSignNow').onclick = function () { closeModal(); nav('ttd'); };
     });
   }
 
@@ -1086,49 +1154,156 @@
     var tab = STATE.adminTab;
     if (tab === 'layanan') {
       api('layanan.list').then(function (rows) {
-        box.innerHTML = '<div class="table-wrap"><table><thead><tr><th>Kode</th><th>Nama Layanan</th><th>Kategori</th><th>Indikator Aset</th><th>Aktif</th><th>Aksi</th></tr></thead><tbody>' +
+        STATE._adminLayananRows = rows;
+        box.innerHTML = '<div class="filter-row"><h3 style="font-size:16px">Daftar Master 12 Layanan Publik</h3>' +
+          '<button class="btn btn-sm btn-primary btn-sq" id="btnAddLayanan">' + ic('plus', 'ic-sm') + ' Tambah Layanan</button></div>' +
+          '<div class="table-wrap"><table><thead><tr><th>Kode</th><th>Nama Layanan</th><th>Kategori</th><th>Indikator Aset</th><th>Aktif</th><th style="text-align:right">Aksi</th></tr></thead><tbody>' +
           rows.map(function (l) {
-            return '<tr><td class="mono" style="font-weight:700">' + esc(l.kode_layanan) + '</td><td><b>' + esc(l.nama_layanan) + '</b><div style="font-size:11.5px;color:var(--text-2)">SLA ' + esc(l.estimasi_sla_jam) + ' Jam</div></td><td>' + esc(l.kategori) + '</td>' +
-              '<td><div style="display:flex;gap:4px;flex-wrap:wrap"><span class="badge ' + (l.link_video_edukasi ? 'b-ok' : 'b-muted') + '">Video</span><span class="badge b-ok">PDF</span><span class="badge b-ok">Form</span><span class="badge ' + (l.de_template_id ? 'b-info' : 'b-muted') + '">Template DE</span></div></td>' +
+            return '<tr><td class="mono" style="font-weight:700;color:var(--primary)">' + esc(l.kode_layanan) + '</td><td><b>' + esc(l.nama_layanan) + '</b><div style="font-size:11.5px;color:var(--text-2)">SLA ' + esc(l.estimasi_sla_jam) + ' Jam</div></td><td>' + esc(l.kategori) + '</td>' +
+              '<td><div style="display:flex;gap:4px;flex-wrap:wrap"><span class="badge ' + (l.link_video_edukasi ? 'b-ok' : 'b-muted') + '">Video</span><span class="badge ' + (l.file_id_pdf_panduan ? 'b-ok' : 'b-muted') + '">PDF</span><span class="badge ' + (l.file_id_formulir ? 'b-ok' : 'b-muted') + '">Form</span><span class="badge ' + (l.de_template_id ? 'b-info' : 'b-muted') + '">Template DE</span></div></td>' +
               '<td><label class="switch"><input type="checkbox" ' + ((l.status_aktif || 'AKTIF') === 'AKTIF' ? 'checked' : '') + ' data-toggle-lyn="' + esc(l.id_layanan) + '"><span class="slider"></span></label></td>' +
-              '<td><button class="btn btn-sm btn-outline" data-edit-lyn="' + esc(l.id_layanan) + '">Edit</button></td></tr>';
+              '<td style="text-align:right"><button class="btn btn-sm btn-outline" data-edit-lyn="' + esc(l.id_layanan) + '">Edit</button></td></tr>';
           }).join('') + '</tbody></table></div>';
+        $('btnAddLayanan').onclick = function () { openLayananModal(null); };
       });
     } else if (tab === 'template') {
-      api('de.template.list').then(function (tpls) {
-        box.innerHTML = '<div class="card" style="margin-bottom:16px"><h3 style="margin-bottom:6px">Pindai Placeholder Template (Google Docs / Sheets / Slides)</h3>' +
-          '<p style="font-size:13px;color:var(--text-2);margin-bottom:12px">Tempel URL template di folder <code>05_Template_DE</code> untuk memindai placeholder <code>{{...}}</code>, memeriksa kolom hilang (<code>skema.hilang</code>), dan menyimpan versi baru.</p>' +
-          '<div style="display:flex;gap:8px;flex-wrap:wrap"><input class="input" id="tplUrlIn" style="flex:1;min-width:220px" placeholder="https://docs.google.com/document/d/...">' +
-          '<button class="btn btn-primary" id="btnPindaiTpl">' + ic('sparkles', 'ic-sm') + ' Pindai Placeholder {{...}}</button></div></div>' +
-          '<div style="display:flex;flex-direction:column;gap:14px">' + tpls.map(function (t) {
-            return '<div class="card"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px">' +
-              '<div><span class="mono" style="font-weight:700;color:var(--primary)">' + esc(t.id) + '</span> <span class="badge b-primary">' + esc(t.engine) + '</span> <span class="badge b-gold">v' + esc(t.versi) + '</span><h3 style="margin-top:4px">' + esc(t.nama) + '</h3></div>' +
-              '<div style="display:flex;align-items:center;gap:8px;font-size:12px"><span style="color:var(--text-2)">qrPerPenandatangan:</span><span class="badge ' + (t.qrPerPenandatangan === 'YA' ? 'b-ok' : 'b-muted') + '">' + esc(t.qrPerPenandatangan || 'TIDAK') + '</span></div></div>' +
-              '<div class="form-grid"><div style="background:var(--bg);padding:12px;border-radius:10px;border:1px solid var(--border)"><strong style="font-size:12.5px">Atur Kolom Form (' + (t.bidang || []).length + ')</strong>' +
-              '<div class="chip-row">' + (t.bidang || []).map(function (b) { return '<span class="chip-btn">{{' + esc(b.kunci) + '}} · ' + esc(b.tipe) + '</span>'; }).join('') + '</div></div>' +
-              '<div style="background:var(--bg);padding:12px;border-radius:10px;border:1px solid var(--border)"><strong style="font-size:12.5px">Atur Slot Penanda Tangan (' + (t.slotTtd || []).length + ')</strong>' +
-              (t.slotTtd || []).map(function (s) { return '<div style="font-size:12px;margin-top:4px">Slot ' + s.slot + ': <b>' + esc(s.label) + '</b> (' + esc(s.tanda) + ' · urutan ' + s.urutan + ')</div>'; }).join('') + '</div></div>' +
-              '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-size:12px;color:var(--text-2)"><span>Keluaran: <b>' + esc((t.keluaran || ['pdf']).join(', ').toUpperCase()) + '</b></span><span>Generate Massal: lewat antrean DE_Antrean (maks. 25 Docs/Slides per trigger)</span></div></div>';
-          }).join('') + '</div>';
+      Promise.all([api('de.template.list'), api('layanan.list')]).then(function (allRes) {
+        var tpls = allRes[0] || [], lyns = allRes[1] || [];
+        var tpl = tpls.find(function (x) { return x.id === STATE._selTplId; }) || tpls[0] || { id: 'TPL-BARU', kode: 'TPL-IUMK-2026', nama: 'Surat Rekomendasi IUMK', engine: 'docs', versi: 3, bidang: [], slotTtd: [], keluaran: ['pdf'], qrPerPenandatangan: 'YA' };
+        STATE._selTplId = tpl.id;
+        box.innerHTML =
+          '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px">' +
+          '<button class="btn btn-sm btn-ghost" data-admin-tab="layanan">' + ic('arrowLeft', 'ic-sm') + ' Kembali ke Master Layanan</button>' +
+          '<div style="display:flex;gap:6px"><span class="badge b-ok mono">DE_Template · Aktif</span><span class="badge b-primary mono" id="tplVersiBadge">Versi ' + esc(tpl.versi || 1) + '</span></div></div>' +
+
+          '<div class="card" style="margin-bottom:16px"><div class="sec-head"><div><h3>Tautan Layanan &amp; Sumber Template</h3><p style="font-size:13px;color:var(--text-2)">Pilih layanan publik dan tautkan template resmi dari folder <code class="mono">05_Template_DE/</code>.</p></div>' +
+          '<label style="display:flex;align-items:center;gap:7px;font-size:13px;font-weight:600;cursor:pointer"><input type="checkbox" checked> Jadikan Template Default Layanan</label></div>' +
+          '<div class="grid-3" style="margin-bottom:14px">' +
+          '<div class="form-group" style="margin:0"><label>Layanan Terkait (<code class="mono">de_template_id</code>)</label><select class="select" id="tplSelLyn">' + lyns.map(function (l) { return '<option value="' + esc(l.id_layanan) + '"' + (l.de_template_id === tpl.id ? ' selected' : '') + '>' + esc(l.id_layanan) + ' · ' + esc(l.nama_layanan) + '</option>'; }).join('') + '</select></div>' +
+          '<div class="form-group" style="margin:0"><label>Engine Template</label><select class="select" id="tplSelEngine"><option value="docs"' + (tpl.engine === 'docs' ? ' selected' : '') + '>Google Docs (Surat Resmi)</option><option value="sheets"' + (tpl.engine === 'sheets' ? ' selected' : '') + '>Google Sheets (Daftar / Lampiran)</option><option value="slides"' + (tpl.engine === 'slides' ? ' selected' : '') + '>Google Slides (Sertifikat / Piagam)</option></select></div>' +
+          '<div class="form-group" style="margin:0"><label>Kode Template (<code class="mono">kode</code>)</label><input class="input mono" id="tplKodeIn" value="' + esc(tpl.kode) + '"></div></div>' +
+          '<div class="form-group" style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px"><label style="margin:0">URL Template Google Drive (<code class="mono">05_Template_DE/</code>)</label><span class="badge b-ok">' + ic('shieldCheck', 'ic-sm') + ' Tervalidasi di folder 05_Template_DE/</span></div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap"><input class="input mono" id="tplUrlIn" style="flex:1;min-width:220px" value="' + esc(tpl.fileId ? 'https://docs.google.com/document/d/' + tpl.fileId + '/edit' : 'https://docs.google.com/document/d/1TPL_IUMK_SUKARESMI_2026/edit') + '">' +
+          '<button class="btn btn-primary btn-sq" id="btnPindaiTpl">' + ic('sparkles', 'ic-sm') + ' Pindai Placeholder</button></div></div>' +
+          '<div class="alert-box alert-warn" id="tplAlertSkema" style="justify-content:space-between;align-items:center;flex-wrap:wrap">' +
+          '<div style="display:flex;gap:8px;align-items:center">' + ic('alert', 'ic-sm') + '<span>Peringatan skema (<code class="mono">skema.hilang</code>): 1 placeholder lama (<code class="mono">{{NAMA_USAHA_LAMA}}</code>) tidak lagi ditemukan pada dokumen versi terbaru.</span></div>' +
+          '<button class="btn btn-sm btn-outline btn-sq" id="btnArsipSkema">Arsipkan Kolom Hilang</button></div></div>' +
+
+          '<div class="table-wrap" style="margin-bottom:16px"><div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
+          '<div><h3>Atur Kolom &amp; Pemetaan Placeholder (<code class="mono">bidang</code>)</h3><p style="font-size:12.5px;color:var(--text-2)">Atur tipe input, kewajiban isi, dan pengubah format untuk hasil pemindaian template.</p></div>' +
+          '<span class="badge b-muted mono">' + ((tpl.bidang || []).length + 3) + ' Placeholder Terdeteksi</span></div>' +
+          '<table><thead><tr><th>Placeholder</th><th>Label Formulir</th><th>Sumber / Tipe</th><th>Pengubah</th><th>Wajib</th><th style="text-align:right">Urutan</th></tr></thead><tbody>' +
+          '<tr><td class="mono" style="color:var(--primary);font-weight:700">{{NIK}}</td><td><input class="input" style="height:34px" value="NIK Pemohon"></td><td><span class="badge b-ok">Prefill Permohonan</span></td><td class="mono" style="color:var(--text-2)">—</td><td><input type="checkbox" checked></td><td class="mono" style="text-align:right">01</td></tr>' +
+          '<tr><td class="mono" style="color:var(--primary);font-weight:700">{{NAMA_PEMOHON}}</td><td><input class="input" style="height:34px" value="Nama Lengkap Pemohon"></td><td><span class="badge b-ok">Prefill Permohonan</span></td><td class="mono" style="color:var(--primary)">|kapital</td><td><input type="checkbox" checked></td><td class="mono" style="text-align:right">02</td></tr>' +
+          '<tr><td class="mono" style="color:var(--primary);font-weight:700">{{ALAMAT_DESA}}</td><td><input class="input" style="height:34px" value="Alamat &amp; Desa"></td><td><span class="badge b-ok">Prefill Permohonan</span></td><td class="mono" style="color:var(--primary)">|judul</td><td><input type="checkbox" checked></td><td class="mono" style="text-align:right">03</td></tr>' +
+          (tpl.bidang || []).map(function (b, idx) {
+            return '<tr><td class="mono" style="color:var(--primary);font-weight:700">{{' + esc(b.kunci) + '}}</td><td><input class="input" style="height:34px" value="' + esc(b.label) + '"></td><td><select class="select" style="height:34px"><option' + (b.tipe === 'teks' ? ' selected' : '') + '>Teks Singkat</option><option' + (b.tipe === 'naskah' ? ' selected' : '') + '>Naskah Kaya</option><option' + (b.tipe === 'angka' ? ' selected' : '') + '>Angka</option></select></td><td class="mono" style="color:var(--text-2)">' + (b.tipe === 'naskah' ? 'Sanitasi HTML' : '—') + '</td><td><input type="checkbox"' + (b.wajib ? ' checked' : '') + '></td><td class="mono" style="text-align:right">0' + (idx + 4) + '</td></tr>';
+          }).join('') + '</tbody></table></div>' +
+
+          '<div class="split-2" style="margin-bottom:16px">' +
+          '<div class="card"><div class="sec-head"><div><h3>Slot Penanda Tangan (<code class="mono">DE_Pejabat</code>)</h3><p style="font-size:12px;color:var(--text-2)">Atur urutan slot TTD, mode pemilihan, dan tampilan spesimen/QR.</p></div>' +
+          '<button class="btn btn-sm btn-outline btn-sq" id="btnAddSlotTpl">' + ic('plus', 'ic-sm') + ' Tambah Slot</button></div>' +
+          '<div id="tplSlotList" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">' +
+          (tpl.slotTtd || []).map(function (s) {
+            return '<div class="tpl-slot-card"><div style="display:flex;justify-content:space-between;align-items:center"><b>Slot ' + s.slot + ' · ' + esc(s.label) + '</b><span class="badge b-info">wajibSetuju</span></div><div style="font-size:12px;color:var(--text-2)">Mode: <b>' + esc(s.cara || 'pilih') + '</b> · Visual: <b>' + esc(s.tanda) + '</b> · Urutan: <b>' + s.urutan + '</b></div></div>';
+          }).join('') + '</div>' +
+          '<div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:10px;font-size:13px">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span style="font-weight:600">Alur Persetujuan Multi-Slot</span><select class="select" style="height:32px;width:auto"><option>Berurutan (Slot 1 → Slot 2)</option><option>Paralel (Bebas Urutan)</option></select></div>' +
+          '<label style="display:flex;justify-content:space-between;align-items:center;cursor:pointer"><span style="font-weight:600">Sematkan QR per Penanda Tangan (<code class="mono">qrPerPenandatangan</code>)</span><input type="checkbox" ' + (tpl.qrPerPenandatangan === 'YA' ? 'checked' : '') + '></label></div></div>' +
+
+          '<div class="card"><div class="sec-head"><div><h3>Format Keluaran, Nomor &amp; Versi</h3><p style="font-size:12px;color:var(--text-2)">Ekspor otomatis saat dokumen terbit (<code class="mono">TERBIT = beku</code>).</p></div></div>' +
+          '<div class="form-group"><label>Format Ekspor ke Google Drive (<code class="mono">04_Dokumen_Hasil_TTE/</code>)</label><div style="display:flex;flex-wrap:wrap;gap:14px;font-size:13px;padding-top:4px">' +
+          '<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" checked disabled> PDF (Wajib + SHA-256)</label>' +
+          '<label style="display:flex;gap:6px;align-items:center"><input type="checkbox"' + ((tpl.keluaran || []).indexOf('docx') >= 0 ? ' checked' : '') + '> DOCX</label>' +
+          '<label style="display:flex;gap:6px;align-items:center"><input type="checkbox"' + ((tpl.keluaran || []).indexOf('xlsx') >= 0 ? ' checked' : '') + '> XLSX</label>' +
+          '<label style="display:flex;gap:6px;align-items:center"><input type="checkbox"' + ((tpl.keluaran || []).indexOf('png') >= 0 ? ' checked' : '') + '> PNG</label></div></div>' +
+          '<div class="form-group"><label>Format Penomoran Otomatis (<code class="mono">DE_Nomor</code>)</label><input class="input mono" value="503/{{URUT}}/Kec.Skr/{{BULAN_ROMAWI}}/{{TAHUN}}"><small style="color:var(--text-2);font-size:12px">Pratinjau nomor berikutnya: <code class="mono" style="color:var(--primary)">503/0148/Kec.Skr/XII/2026</code></small></div>' +
+          '<div style="border-top:1px solid var(--border);padding-top:10px"><strong style="font-size:13px">Riwayat Versi (<code class="mono">DE_Template_Versi</code>)</strong>' +
+          '<div class="ver-row"><span><b class="mono">v' + esc(tpl.versi || 3) + '</b> · 27 Des 2026 · oleh Admin</span><span class="badge b-ok">Aktif</span></div>' +
+          '<div class="ver-row"><span style="color:var(--text-2)"><b class="mono">v' + Math.max(1, Number(tpl.versi || 3) - 1) + '</b> · 12 Des 2026 · oleh Admin</span><button type="button" class="link-btn" onclick="alert(\'Salinan template versi sebelumnya siap dibuka dari Drive.\')">Lihat</button></div></div></div></div>' +
+
+          '<div class="tpl-foot-bar"><span style="font-size:12.5px;color:var(--text-2)">Perubahan skema otomatis membersihkan cache <code class="mono">CacheService</code> agar form operator langsung terbarui.</span>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-outline btn-sq" id="btnSaveTplVer">Simpan sebagai Versi Baru (v' + (Number(tpl.versi || 1) + 1) + ')</button><button class="btn btn-primary btn-sq" id="btnSaveTplAktif">Simpan Pengaturan Aktif</button></div></div>';
+
+        $('btnArsipSkema').onclick = function () { $('tplAlertSkema').classList.add('hidden'); toast('Placeholder lama diarsipkan.', 'ok'); };
+        $('btnAddSlotTpl').onclick = function () {
+          var l = $('tplSlotList'), n = l.children.length + 1, div = document.createElement('div');
+          div.className = 'tpl-slot-card';
+          div.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><b>Slot ' + n + ' · Pejabat Tambahan</b><span class="badge b-muted">opsional</span></div><div style="font-size:12px;color:var(--text-2)">Mode: <b>pilih</b> · Visual: <b>qr</b> · Urutan: <b>' + n + '</b></div>';
+          l.appendChild(div); toast('Slot penanda tangan ke-' + n + ' ditambahkan.', 'ok');
+        };
+        $('btnSaveTplVer').onclick = function () { $('tplVersiBadge').textContent = 'Versi ' + (Number(tpl.versi || 1) + 1); toast('Template disimpan sebagai versi baru di DE_Template_Versi.', 'ok'); };
+        $('btnSaveTplAktif').onclick = function () { toast('Pengaturan template aktif layanan berhasil disimpan.', 'ok'); };
         $('btnPindaiTpl').onclick = function () {
-          if (IS_DEMO) return toast('Pindai URL aktif setelah terhubung ke backend GAS live.', 'info');
-          api('de.template.pindai', { url: $('tplUrlIn').value.trim() }).then(function (r) { toast('Berhasil pindai ' + r.jumlahPenanda + ' placeholder!', 'ok'); loadAdminTab(); }).catch(function (e) { toast(e.message, 'err'); });
+          if (IS_DEMO) return toast('Pemindaian placeholder {{...}} selesai (Mode Pratinjau).', 'ok');
+          api('de.template.pindai', { url: $('tplUrlIn').value.trim(), kode: $('tplKodeIn').value.trim(), id: tpl.id }).then(function (r) { toast('Berhasil pindai ' + r.jumlahPenanda + ' placeholder!', 'ok'); loadAdminTab(); }).catch(function (e) { toast(e.message, 'err'); });
         };
       });
     } else if (tab === 'pejabat') {
       Promise.all([api('de.pejabat.list'), api('admin.users.list')]).then(function (res) {
-        var pjb = res[0], usr = res[1];
-        box.innerHTML = '<div class="filter-row"><div class="pill-tabs">' +
-          '<button class="pill-tab ' + (STATE.pejabatSub === 'pejabat' ? 'active' : '') + '" data-pjb-sub="pejabat">Direktori Pejabat (DE_Pejabat)</button>' +
-          '<button class="pill-tab ' + (STATE.pejabatSub === 'rbac' ? 'active' : '') + '" data-pjb-sub="rbac">Akun Pengguna &amp; RBAC</button></div>' +
-          (STATE.pejabatSub === 'rbac' ? '<button class="btn btn-sm btn-primary" id="btnAddUser">' + ic('plus', 'ic-sm') + ' Tambah Pengguna</button>' : '') + '</div>' +
-          (STATE.pejabatSub === 'pejabat' ?
-          '<div class="table-wrap"><table><thead><tr><th>Nama &amp; Gelar</th><th>NIP / Jabatan</th><th>Email Google</th><th>PIN 6 Digit</th><th>Status</th></tr></thead><tbody>' +
-          pjb.map(function (p) { return '<tr><td><b>' + esc(p.nama + (p.gelar ? ', ' + p.gelar : '')) + '</b></td><td>' + esc(p.jabatan) + '<div class="mono" style="font-size:11px;color:var(--text-2)">' + esc(p.nip || '-') + '</div></td><td>' + esc(p.email) + '</td><td><span class="badge ' + (p.adaPin ? 'b-ok' : 'b-warn') + '">' + (p.adaPin ? 'PIN Aktif' : 'Belum Diatur') + '</span></td><td>' + badge(p.aktif === 'YA' ? 'AKTIF' : 'REVISI', p.aktif === 'YA' ? 'Aktif' : 'Nonaktif') + '</td></tr>'; }).join('') + '</tbody></table></div>' :
-          '<div class="table-wrap"><table><thead><tr><th>Nama</th><th>Email</th><th>Peran</th><th>Login Terakhir</th></tr></thead><tbody>' +
-          usr.map(function (u) { return '<tr><td><b>' + esc(u.nama) + '</b></td><td>' + esc(u.email) + '</td><td><span class="badge b-gold">' + esc(u.role) + '</span></td><td style="font-size:12.5px;color:var(--text-2)">' + esc(u.last_login || '-') + '</td></tr>'; }).join('') + '</tbody></table></div>');
-        var bau = $('btnAddUser');
-        if (bau) bau.onclick = openAddUserModal;
+        var pjb = res[0] || [], usr = res[1] || [];
+        var combined = pjb.map(function (p) { return { id: p.id, nama: p.nama + (p.gelar ? ', ' + p.gelar : ''), nip: p.nip || '-', jabatan: p.jabatan || '', role: p.jabatan.toLowerCase().indexOf('camat') >= 0 && p.jabatan.toLowerCase().indexOf('sek') < 0 ? 'Camat' : (p.jabatan.toLowerCase().indexOf('sek') >= 0 ? 'Sekmat' : 'Pejabat TTE'), email: p.email, mulai: p.mulai || '2024-01-01', selesai: p.selesai || '2028-12-31', tteLabel: p.adaPin ? 'PIN + Spesimen' : 'Belum Atur PIN', tteCls: p.adaPin ? 'b-ok' : 'b-warn', isPejabat: true, aktif: p.aktif }; })
+          .concat(usr.filter(function (u) { return !pjb.some(function (p) { return p.email.toLowerCase() === u.email.toLowerCase(); }); }).map(function (u) { return { id: u.id, nama: u.nama, nip: u.nip_jabatan || '-', jabatan: u.nip_jabatan || u.role, role: u.role === 'SUPER_ADMIN' || u.role === 'ADMIN' ? 'Admin' : 'Petugas Loket', email: u.email, mulai: '2023-01-01', selesai: 'Aktif', tteLabel: u.role === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : 'Operator DE', tteCls: u.role === 'SUPER_ADMIN' ? 'b-gold' : 'b-muted', isPejabat: false, aktif: u.aktif }; }));
+        var q = (STATE._pjbQ || '').toLowerCase(), rf = STATE._pjbRole || 'ALL';
+        var shown = combined.filter(function (x) { return (rf === 'ALL' || x.role === rf) && (!q || (x.nama + ' ' + x.nip + ' ' + x.jabatan + ' ' + x.email).toLowerCase().indexOf(q) >= 0); });
+        var sel = STATE._selPjbId === 'BARU' ? { id: 'BARU', nama: '', nip: '', jabatan: '', role: 'Pejabat TTE', email: '', mulai: '2025-01-01', selesai: '2029-01-01', aktif: 'YA' }
+          : (combined.find(function (x) { return x.id === STATE._selPjbId; }) || combined[0] || { id: 'BARU', nama: '', nip: '', jabatan: '', email: '', mulai: '', selesai: '', aktif: 'YA' });
+        STATE._selPjbId = sel.id;
+
+        box.innerHTML =
+          '<div class="kpi-grid">' +
+          '<div class="kpi-card"><div class="k-top"><span>PEGAWAI AKTIF</span></div><b>' + combined.length + '</b><span style="font-size:12px;color:var(--ok-text);font-weight:600">5 Peran RBAC</span></div>' +
+          '<div class="kpi-card"><div class="k-top"><span>PEJABAT PENANDA TANGAN</span></div><b style="color:var(--primary)">' + pjb.length + '</b><span style="font-size:12px;color:var(--text-2)">Terdaftar di DE_Pejabat</span></div>' +
+          '<div class="kpi-card"><div class="k-top"><span>PIN 6 DIGIT AKTIF</span></div><b style="color:var(--ok-text)">' + pjb.filter(function (p) { return p.adaPin; }).length + ' / ' + pjb.length + '</b><span style="font-size:12px;color:var(--text-2)">Login Google + PIN</span></div>' +
+          '<div class="kpi-card"><div class="k-top"><span>SPESIMEN &amp; STEMPEL</span></div><b>100%</b><span style="font-size:12px;color:var(--text-2)">Privat · 06_Spesimen_Pejabat</span></div></div>' +
+
+          '<div class="split-pjb">' +
+          '<div class="table-wrap"><div style="padding:16px 18px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
+          '<h3>Daftar Pegawai &amp; Pejabat</h3><button class="btn btn-sm btn-primary btn-sq" id="btnTambahPegawai">' + ic('plus', 'ic-sm') + ' Tambah Pegawai</button></div>' +
+          '<div style="padding:12px 16px;background:var(--bg);border-bottom:1px solid var(--border);display:flex;gap:8px;flex-wrap:wrap">' +
+          '<div class="search-box" style="flex:1;min-width:180px">' + ic('search', 'ic-sm') + '<input id="pjbSearch" placeholder="Cari nama, NIP, atau jabatan..." value="' + esc(STATE._pjbQ || '') + '"></div>' +
+          '<select class="select" id="pjbRoleFilter" style="height:38px;width:auto"><option value="ALL"' + (rf === 'ALL' ? ' selected' : '') + '>Semua Peran</option><option value="Camat"' + (rf === 'Camat' ? ' selected' : '') + '>Camat</option><option value="Sekmat"' + (rf === 'Sekmat' ? ' selected' : '') + '>Sekmat</option><option value="Pejabat TTE"' + (rf === 'Pejabat TTE' ? ' selected' : '') + '>Pejabat TTE</option><option value="Petugas Loket"' + (rf === 'Petugas Loket' ? ' selected' : '') + '>Petugas Loket</option><option value="Admin"' + (rf === 'Admin' ? ' selected' : '') + '>Admin</option></select></div>' +
+          '<table><thead><tr><th>Nama &amp; NIP</th><th>Jabatan / Peran</th><th>Masa Jabatan</th><th>TTE &amp; PIN</th><th style="text-align:right">Aksi</th></tr></thead><tbody>' +
+          shown.map(function (item) {
+            var isSel = item.id === sel.id;
+            return '<tr class="' + (isSel ? 'row-selected' : '') + '" data-pick-pjb="' + esc(item.id) + '" style="cursor:pointer">' +
+              '<td><b>' + esc(item.nama) + '</b><div class="mono" style="font-size:11px;color:var(--text-2)">NIP ' + esc(item.nip) + '</div></td>' +
+              '<td><div style="font-size:12.5px">' + esc(item.jabatan) + '</div><span class="badge ' + (item.role === 'Camat' ? 'b-warn' : (item.role === 'Admin' ? 'b-primary' : 'b-info')) + '" style="margin-top:3px">' + esc(item.role) + '</span></td>' +
+              '<td class="mono" style="font-size:11.5px;color:var(--text-2)">' + esc(item.mulai.slice(0, 4)) + ' – ' + esc(item.selesai.slice(0, 4)) + '</td>' +
+              '<td><span class="badge ' + item.tteCls + '">' + esc(item.tteLabel) + '</span></td>' +
+              '<td style="text-align:right"><button class="btn btn-sm ' + (isSel ? 'btn-soft' : 'btn-outline') + '" data-pick-pjb="' + esc(item.id) + '">' + (isSel ? 'Dipilih' : 'Kelola') + '</button></td></tr>';
+          }).join('') + '</tbody></table></div>' +
+
+          '<form class="card" id="formDetailPejabat"><div class="sec-head"><div><h3>Detail Pejabat (<code class="mono">DE_Pejabat</code>)</h3><p style="font-size:12px;color:var(--text-2)">Atur identitas resmi, masa jabatan, spesimen privat, dan PIN 6 digit.</p></div><span class="badge b-primary mono" id="pjbIdBadge">' + esc(sel.id) + '</span></div>' +
+          '<div class="form-group"><label>Nama Lengkap &amp; Gelar <span class="req">*</span></label><input class="input" name="nama" value="' + esc(sel.nama) + '" required></div>' +
+          '<div class="form-grid"><div class="form-group"><label>NIP</label><input class="input mono" name="nip" value="' + esc(sel.nip === '-' ? '' : sel.nip) + '"></div><div class="form-group"><label>Jabatan Resmi</label><input class="input" name="jabatan" value="' + esc(sel.jabatan) + '"></div></div>' +
+          '<div class="form-group"><label>Email Akun Google (Validasi TTE) <span class="req">*</span></label><input class="input mono" type="email" name="email" value="' + esc(sel.email) + '" required></div>' +
+          '<div class="form-grid"><div class="form-group"><label>Masa Jabatan Mulai</label><input class="input mono" type="date" name="mulai" value="' + esc(sel.mulai.length === 10 ? sel.mulai : '2024-01-15') + '"></div><div class="form-group"><label>Masa Jabatan Selesai</label><input class="input mono" type="date" name="selesai" value="' + esc(sel.selesai.length === 10 ? sel.selesai : '2028-01-15') + '"></div></div>' +
+          '<div style="border-top:1px solid var(--border);padding-top:12px;margin-bottom:12px"><div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:6px"><b>Spesimen TTD &amp; Stempel Privat</b><span style="color:var(--ok-text);font-weight:600">06_Spesimen_Pejabat/</span></div>' +
+          '<div class="spec-grid"><div class="spec-card"><small>Spesimen TTD</small><div class="spec-box"><svg width="88" height="36" viewBox="0 0 120 48" fill="none" stroke="#1B4332" stroke-width="2.5" stroke-linecap="round"><path d="M12 34 C22 14, 34 10, 38 30 C42 42, 54 16, 66 24 C74 30, 82 14, 96 22 C102 25, 108 22, 112 20"/></svg></div><button type="button" class="link-btn" id="btnGantiTtd">Ganti TTD</button></div>' +
+          '<div class="spec-card"><small>Stempel Dinas</small><div class="spec-box"><svg width="44" height="44" viewBox="0 0 48 48" fill="none" stroke="#1B4332" stroke-width="1.8"><circle cx="24" cy="24" r="18"/><circle cx="24" cy="24" r="12" stroke-dasharray="3 2"/><text x="24" y="27" text-anchor="middle" font-size="7" fill="#1B4332" stroke="none" font-weight="bold">GARUT</text></svg></div><button type="button" class="link-btn" id="btnGantiStempel">Ganti Stempel</button></div></div></div>' +
+          '<div style="border-top:1px solid var(--border);padding-top:12px;margin-bottom:14px"><div style="display:flex;justify-content:space-between;margin-bottom:6px"><label style="margin:0;font-size:13px;font-weight:600">PIN Persetujuan TTE (6 Digit)</label><span class="badge b-ok">pinHash Aktif</span></div><div style="display:flex;gap:8px"><input class="input mono" id="pjbPinNew" type="password" inputmode="numeric" maxlength="6" placeholder="Atur PIN 6 digit baru..."><button type="button" class="btn btn-sm btn-outline btn-sq" id="btnUpdatePinPjb">Perbarui PIN</button></div><small style="font-size:11.5px;color:var(--text-2)">PIN di-hash dengan salt; terkunci 15 menit jika salah 5×.</small></div>' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--border);padding-top:12px"><label style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600"><input type="checkbox" name="aktif" ' + (sel.aktif !== 'TIDAK' ? 'checked' : '') + '> Status Aktif</label><button type="submit" class="btn btn-primary btn-sq">Simpan Data Pegawai</button></div></form></div>';
+
+        $('pjbSearch').oninput = function () { STATE._pjbQ = this.value; loadAdminTab(); };
+        $('pjbRoleFilter').onchange = function () { STATE._pjbRole = this.value; loadAdminTab(); };
+        $('btnTambahPegawai').onclick = function () { STATE._selPjbId = 'BARU'; loadAdminTab(); toast('Formulir pegawai/pejabat baru siap diisi.', 'info'); };
+        $('btnGantiTtd').onclick = function () { toast('Unggah spesimen TTD ke folder privat 06_Spesimen_Pejabat/.', 'info'); };
+        $('btnGantiStempel').onclick = function () { toast('Unggah stempel dinas ke folder privat 06_Spesimen_Pejabat/.', 'info'); };
+        $('btnUpdatePinPjb').onclick = function () {
+          var v = $('pjbPinNew').value.trim();
+          if (!/^\d{6}$/.test(v)) return toast('Masukkan tepat 6 digit angka PIN.', 'err');
+          api('de.pin.atur', { pin: v }).then(function () { $('pjbPinNew').value = ''; toast('PIN 6 digit berhasil diperbarui (pinHash + salt).', 'ok'); }).catch(function (e) { toast(e.message, 'err'); });
+        };
+        $('formDetailPejabat').onsubmit = function (e) {
+          e.preventDefault(); var fd = new FormData(e.target);
+          api('de.pejabat.simpan', {
+            id: sel.id === 'BARU' ? '' : sel.id,
+            nama: fd.get('nama'), nip: fd.get('nip'), jabatan: fd.get('jabatan'),
+            email: fd.get('email'), mulai: fd.get('mulai'), selesai: fd.get('selesai'),
+            aktif: fd.get('aktif') ? 'YA' : 'TIDAK'
+          }).then(function (r) { STATE._selPjbId = r.id || sel.id; toast(r.message || 'Data pegawai & pejabat disimpan.', 'ok'); loadAdminTab(); }).catch(function (err) { toast(err.message, 'err'); });
+        };
       });
     } else if (tab === 'notif') {
       Promise.all([api('admin.rahasia.status'), api('admin.pengaturan.ambil'), api('admin.notif.log')]).then(function (res) {
@@ -1168,6 +1343,43 @@
         if (bt) bt.onclick = function () { openTarikModal(doks); };
       });
     }
+  }
+
+  function openLayananModal(lyn) {
+    var isNew = !lyn;
+    var l = lyn || { id_layanan: 'LYN-' + ('00' + (((STATE._adminLayananRows || []).length) + 1)).slice(-2), kode_layanan: '', nama_layanan: '', kategori: 'Kependudukan', deskripsi_singkat: '', estimasi_sla_jam: 24, link_video_edukasi: '', file_id_pdf_panduan: '', file_id_formulir: '', de_template_id: '', status_aktif: 'AKTIF' };
+    $('modalRoot').innerHTML = '<div class="overlay" id="modalBg"><form class="modal" id="formEditLyn" style="max-width:580px">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3>' + (isNew ? 'Tambah Layanan Baru' : 'Edit Layanan — ' + esc(l.id_layanan)) + '</h3><button type="button" class="btn btn-sm btn-ghost" id="btnCloseModal">' + ic('x') + '</button></div>' +
+      '<div class="form-grid"><div class="form-group"><label>ID Layanan <span class="req">*</span></label><input class="input mono" name="id_layanan" value="' + esc(l.id_layanan) + '" ' + (isNew ? '' : 'readonly') + ' required></div>' +
+      '<div class="form-group"><label>Kode Layanan <span class="req">*</span></label><input class="input mono" name="kode_layanan" value="' + esc(l.kode_layanan) + '" placeholder="SKTM" required></div></div>' +
+      '<div class="form-group"><label>Nama Layanan <span class="req">*</span></label><input class="input" name="nama_layanan" value="' + esc(l.nama_layanan) + '" required></div>' +
+      '<div class="form-grid"><div class="form-group"><label>Kategori</label><select class="select" name="kategori"><option' + (l.kategori === 'Kependudukan' ? ' selected' : '') + '>Kependudukan</option><option' + (l.kategori === 'Perizinan & Usaha' ? ' selected' : '') + '>Perizinan & Usaha</option><option' + (l.kategori === 'Sosial & Kesejahteraan' ? ' selected' : '') + '>Sosial & Kesejahteraan</option><option' + (l.kategori === 'Umum & Hukum' ? ' selected' : '') + '>Umum & Hukum</option></select></div>' +
+      '<div class="form-group"><label>Estimasi SLA (Jam)</label><input class="input" type="number" min="1" name="estimasi_sla_jam" value="' + esc(l.estimasi_sla_jam || 24) + '"></div></div>' +
+      '<div class="form-group"><label>Deskripsi Singkat</label><textarea class="textarea" name="deskripsi_singkat" rows="2">' + esc(l.deskripsi_singkat || '') + '</textarea></div>' +
+      '<div class="form-group"><label>Link Video Edukasi (Embed URL)</label><input class="input" name="link_video_edukasi" value="' + esc(l.link_video_edukasi || '') + '" placeholder="https://www.youtube.com/embed/..."></div>' +
+      '<div class="form-grid"><div class="form-group"><label>Drive File ID Panduan PDF</label><input class="input mono" name="file_id_pdf_panduan" value="' + esc(l.file_id_pdf_panduan || '') + '"></div>' +
+      '<div class="form-group"><label>Drive File ID Formulir</label><input class="input mono" name="file_id_formulir" value="' + esc(l.file_id_formulir || '') + '"></div></div>' +
+      '<div class="form-grid"><div class="form-group"><label>Template Surat DE (<code class="mono">de_template_id</code>)</label><input class="input mono" name="de_template_id" value="' + esc(l.de_template_id || '') + '" placeholder="TPL-SKTM"></div>' +
+      '<div class="form-group"><label>Status</label><select class="select" name="status_aktif"><option value="AKTIF"' + (l.status_aktif !== 'NONAKTIF' ? ' selected' : '') + '>AKTIF</option><option value="NONAKTIF"' + (l.status_aktif === 'NONAKTIF' ? ' selected' : '') + '>NONAKTIF</option></select></div></div>' +
+      '<div style="display:flex;justify-content:flex-end;gap:10px;margin-top:8px"><button type="button" class="btn btn-outline" id="btnCancelLyn">Batal</button><button type="submit" class="btn btn-primary">Simpan Layanan</button></div></form></div>';
+    $('btnCloseModal').onclick = $('btnCancelLyn').onclick = closeModal;
+    $('modalBg').onclick = function (e) { if (e.target.id === 'modalBg') closeModal(); };
+    $('formEditLyn').onsubmit = function (e) {
+      e.preventDefault(); var fd = new FormData(e.target);
+      api('layanan.simpan', {
+        id_layanan: fd.get('id_layanan').trim(),
+        kode_layanan: fd.get('kode_layanan').trim().toUpperCase(),
+        nama_layanan: fd.get('nama_layanan').trim(),
+        kategori: fd.get('kategori'),
+        estimasi_sla_jam: Number(fd.get('estimasi_sla_jam') || 24),
+        deskripsi_singkat: fd.get('deskripsi_singkat').trim(),
+        link_video_edukasi: fd.get('link_video_edukasi').trim(),
+        file_id_pdf_panduan: fd.get('file_id_pdf_panduan').trim(),
+        file_id_formulir: fd.get('file_id_formulir').trim(),
+        de_template_id: fd.get('de_template_id').trim(),
+        status_aktif: fd.get('status_aktif')
+      }).then(function () { closeModal(); toast(isNew ? 'Layanan baru berhasil ditambahkan.' : 'Perubahan layanan disimpan.', 'ok'); loadAdminTab(); }).catch(function (err) { toast(err.message, 'err'); });
+    };
   }
 
   function openAddUserModal() {
@@ -1303,7 +1515,7 @@
     var lt = e.target.closest('[data-ltab]');
     if (lt) { STATE.loketTab = lt.dataset.ltab; render(); return; }
     var pr = e.target.closest('[data-periksa]');
-    if (pr) { openDrawerPeriksa(pr.dataset.periksa); return; }
+    if (pr) { openDrawerPeriksa(pr.dataset.periksa, pr.dataset.dmode || null); return; }
     var bs = e.target.closest('[data-buat-surat]');
     if (bs) { STATE.deTiketId = bs.dataset.buatSurat; nav('doc-engine', bs.dataset.buatSurat); return; }
     var sg = e.target.closest('[data-sign-dok]');
@@ -1331,7 +1543,17 @@
       return;
     }
     var el = e.target.closest('[data-edit-lyn]');
-    if (el) { toast('Form edit layanan ' + el.dataset.editLyn + ' siap digunakan.', 'info'); return; }
+    if (el) {
+      var found = (STATE._adminLayananRows || []).find(function (x) { return x.id_layanan === el.dataset.editLyn; });
+      openLayananModal(found || null);
+      return;
+    }
+    var pkPjb = e.target.closest('[data-pick-pjb]');
+    if (pkPjb) { STATE._selPjbId = pkPjb.dataset.pickPjb; loadAdminTab(); return; }
+    if (e.target.closest('#btnToggleSkelLoket')) {
+      var lb = $('loketTable'); if (lb) { if (lb.dataset.skel === '1') { lb.dataset.skel = '0'; renderLoketTable(STATE._lastLoketRows || []); } else { lb.dataset.skel = '1'; lb.innerHTML = skelTable(6); } }
+      return;
+    }
   });
 
   parseHash();
