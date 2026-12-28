@@ -664,3 +664,43 @@ tbody tr:last-child td { border-bottom: none; }
 .link-btn:hover { text-decoration: underline; }
 @media (max-width: 1180px) { .split-pjb { grid-template-columns: 1fr; } }
 @media (max-width: 900px) { .split-2, .grid-3 { grid-template-columns: 1fr; } }
+
+/* ─── Master Pelayanan: Hierarchical Sub Pelayanan (Maks. 4 Tingkat) ────── */
+.sub-chip-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+  border: 1px solid #C6EBD3; background: var(--primary-soft); color: var(--primary);
+  cursor: pointer; transition: background 0.15s ease;
+}
+.sub-chip-btn:hover { background: #D7F0E0; }
+.sub-chip-btn.empty { background: #F1F5F9; border-color: var(--border); color: var(--text-2); }
+.sub-preview-row td { background: #F8FAFC !important; padding: 12px 18px !important; border-top: none !important; }
+.sub-preview-tree { display: flex; flex-direction: column; gap: 6px; padding-left: 8px; }
+.sub-prev-item { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text); }
+.sub-prev-branch { color: var(--text-2); font-family: var(--font-mono); font-size: 11px; }
+.sub-builder { display: flex; flex-direction: column; gap: 8px; max-height: 54vh; overflow-y: auto; padding-right: 4px; }
+.sub-node {
+  border: 1px solid var(--border); border-radius: 10px; background: #fff;
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+}
+.sub-node.lvl-1 { border-left: 3px solid var(--primary); background: #FFFFFF; }
+.sub-node.lvl-2 { border-left: 3px solid #2563EB; background: #F8FBFF; margin-left: 24px; }
+.sub-node.lvl-3 { border-left: 3px solid var(--accent-hover); background: #FFFDF5; margin-left: 48px; }
+.sub-node.lvl-4 { border-left: 3px solid #7C3AED; background: #FAF7FF; margin-left: 72px; }
+.sub-node-row { display: grid; grid-template-columns: auto 1.5fr 0.7fr 76px auto; gap: 8px; align-items: center; }
+.sub-lvl-pill {
+  font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
+  white-space: nowrap; font-family: var(--font-mono);
+}
+.sub-lvl-1 { background: var(--primary-soft); color: var(--primary); }
+.sub-lvl-2 { background: var(--info-bg); color: var(--info-text); }
+.sub-lvl-3 { background: var(--accent-soft); color: var(--accent-text); }
+.sub-lvl-4 { background: #EDE9FE; color: #5B21B6; }
+.sub-node-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.sub-node-btns { display: flex; align-items: center; gap: 5px; }
+@media (max-width: 720px) {
+  .sub-node.lvl-2 { margin-left: 12px; }
+  .sub-node.lvl-3 { margin-left: 22px; }
+  .sub-node.lvl-4 { margin-left: 32px; }
+  .sub-node-row { grid-template-columns: 1fr 1fr; }
+}

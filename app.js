@@ -352,7 +352,7 @@
         if (action === 'layanan.simpan') {
           var li = d.layanan.findIndex(function (x) { return x.id_layanan === p.id_layanan; });
           if (li >= 0) Object.assign(d.layanan[li], p);
-          else d.layanan.push(Object.assign({ persyaratan: [], roadmap: [], status_aktif: 'AKTIF', estimasi_sla_jam: 24 }, p));
+          else d.layanan.push(Object.assign({ persyaratan: [], roadmap: [], sub_layanan: [], status_aktif: 'AKTIF', estimasi_sla_jam: 24 }, p));
           STATE.katalog = { institusi: d.institusi, layanan: d.layanan };
           return resolve(p);
         }
@@ -782,7 +782,7 @@
       '<a class="side-link ' + (r === 'doc-engine' ? 'active' : '') + '" data-nav="doc-engine">' + ic('sparkles', 'ic-sm') + ' Buat Surat (Doc Engine) ' + (b.siapSurat ? '<span class="cnt">' + b.siapSurat + '</span>' : '') + '</a>' +
       '<a class="side-link ' + (r === 'ttd' ? 'active' : '') + '" data-nav="ttd">' + ic('penTool', 'ic-sm') + ' Antrean TTD &amp; PIN ' + (b.menungguTtd ? '<span class="cnt">' + b.menungguTtd + '</span>' : '') + '</a>' +
       '<div class="side-div"></div>' +
-      '<a class="side-link ' + (r === 'admin' && STATE.adminTab === 'layanan' ? 'active' : '') + '" data-admin-tab="layanan">' + ic('fileText', 'ic-sm') + ' Master 12 Layanan</a>' +
+      '<a class="side-link ' + (r === 'admin' && STATE.adminTab === 'layanan' ? 'active' : '') + '" data-admin-tab="layanan">' + ic('fileText', 'ic-sm') + ' Master Pelayanan</a>' +
       '<a class="side-link ' + (r === 'admin' && STATE.adminTab === 'template' ? 'active' : '') + '" data-admin-tab="template">' + ic('sparkles', 'ic-sm') + ' Template Dokumen</a>' +
       '<a class="side-link ' + (r === 'admin' && STATE.adminTab === 'pejabat' ? 'active' : '') + '" data-admin-tab="pejabat">' + ic('users', 'ic-sm') + ' Pejabat &amp; RBAC</a>' +
       '<a class="side-link ' + (r === 'admin' && STATE.adminTab === 'notif' ? 'active' : '') + '" data-admin-tab="notif">' + ic('bell', 'ic-sm') + ' Notifikasi WA &amp; Email</a>' +
@@ -1142,8 +1142,8 @@
 
   // ─── 11. PANEL ADMIN (5 TAB LENGKAP) ──────────────────────────────────────
   function viewAdmin() {
-    var tabs = [['layanan', 'Master 12 Layanan'], ['template', 'Master Template DE_*'], ['pejabat', 'Pejabat & RBAC'], ['notif', 'Notifikasi WA & Email'], ['audit', 'Log Audit & DITARIK']];
-    return internalShell('Panel Admin (5 Tab)', 'Kelola 12 layanan, template gas-doc-engine, pejabat, notifikasi, dan audit/penarikan',
+    var tabs = [['layanan', 'Master Pelayanan'], ['template', 'Master Template DE_*'], ['pejabat', 'Pejabat & RBAC'], ['notif', 'Notifikasi WA & Email'], ['audit', 'Log Audit & DITARIK']];
+    return internalShell('Panel Admin (5 Tab)', 'Kelola master pelayanan & sub-layanan (maks. 4 tingkat), template gas-doc-engine, pejabat, notifikasi, dan audit',
       '<div class="pill-tabs" style="margin-bottom:18px">' + tabs.map(function (t) {
         return '<button class="pill-tab ' + (STATE.adminTab === t[0] ? 'active' : '') + '" data-admin-tab="' + t[0] + '">' + t[1] + '</button>';
       }).join('') + '</div><div id="adminBody">' + skelTable(5) + '</div>');
@@ -1155,14 +1155,24 @@
     if (tab === 'layanan') {
       api('layanan.list').then(function (rows) {
         STATE._adminLayananRows = rows;
-        box.innerHTML = '<div class="filter-row"><h3 style="font-size:16px">Daftar Master 12 Layanan Publik</h3>' +
-          '<button class="btn btn-sm btn-primary btn-sq" id="btnAddLayanan">' + ic('plus', 'ic-sm') + ' Tambah Layanan</button></div>' +
-          '<div class="table-wrap"><table><thead><tr><th>Kode</th><th>Nama Layanan</th><th>Kategori</th><th>Indikator Aset</th><th>Aktif</th><th style="text-align:right">Aksi</th></tr></thead><tbody>' +
+        STATE._expandedSubLyn = STATE._expandedSubLyn || {};
+        box.innerHTML = '<div class="filter-row"><div><h3 style="font-size:16px">Daftar Master Pelayanan Publik</h3><div style="font-size:12px;color:var(--text-2);margin-top:2px">Kelola layanan utama dan struktur <b>Sub Pelayanan hingga 4 tingkat</b> (contoh: KTP &amp; KK → KTP → KTP Baru).</div></div>' +
+          '<button class="btn btn-sm btn-primary btn-sq" id="btnAddLayanan">' + ic('plus', 'ic-sm') + ' Tambah Pelayanan</button></div>' +
+          '<div class="table-wrap"><table><thead><tr><th>Kode</th><th>Nama Pelayanan</th><th>Kategori</th><th>Sub Pelayanan (Maks. 4)</th><th>Indikator Aset</th><th>Aktif</th><th style="text-align:right">Aksi</th></tr></thead><tbody>' +
           rows.map(function (l) {
-            return '<tr><td class="mono" style="font-weight:700;color:var(--primary)">' + esc(l.kode_layanan) + '</td><td><b>' + esc(l.nama_layanan) + '</b><div style="font-size:11.5px;color:var(--text-2)">SLA ' + esc(l.estimasi_sla_jam) + ' Jam</div></td><td>' + esc(l.kategori) + '</td>' +
+            var subs = Array.isArray(l.sub_layanan) ? l.sub_layanan : [];
+            var stats = hitungSubStats(subs);
+            var isExp = !!STATE._expandedSubLyn[l.id_layanan];
+            var subBtn = stats.total > 0
+              ? '<button class="sub-chip-btn" data-toggle-subprev="' + esc(l.id_layanan) + '">' + (isExp ? '▾ ' : '▸ ') + stats.top + ' Sub (' + stats.total + ' total)</button>'
+              : '<button class="sub-chip-btn empty" data-sub-lyn="' + esc(l.id_layanan) + '">+ Tambah Sub</button>';
+            var mainRow = '<tr><td class="mono" style="font-weight:700;color:var(--primary)">' + esc(l.kode_layanan) + '</td><td><b>' + esc(l.nama_layanan) + '</b><div style="font-size:11.5px;color:var(--text-2)">SLA ' + esc(l.estimasi_sla_jam) + ' Jam</div></td><td>' + esc(l.kategori) + '</td>' +
+              '<td>' + subBtn + '</td>' +
               '<td><div style="display:flex;gap:4px;flex-wrap:wrap"><span class="badge ' + (l.link_video_edukasi ? 'b-ok' : 'b-muted') + '">Video</span><span class="badge ' + (l.file_id_pdf_panduan ? 'b-ok' : 'b-muted') + '">PDF</span><span class="badge ' + (l.file_id_formulir ? 'b-ok' : 'b-muted') + '">Form</span><span class="badge ' + (l.de_template_id ? 'b-info' : 'b-muted') + '">Template DE</span></div></td>' +
               '<td><label class="switch"><input type="checkbox" ' + ((l.status_aktif || 'AKTIF') === 'AKTIF' ? 'checked' : '') + ' data-toggle-lyn="' + esc(l.id_layanan) + '"><span class="slider"></span></label></td>' +
-              '<td style="text-align:right"><button class="btn btn-sm btn-outline" data-edit-lyn="' + esc(l.id_layanan) + '">Edit</button></td></tr>';
+              '<td style="text-align:right;white-space:nowrap"><button class="btn btn-sm btn-soft" style="margin-right:5px" data-sub-lyn="' + esc(l.id_layanan) + '">Atur Sub</button><button class="btn btn-sm btn-outline" data-edit-lyn="' + esc(l.id_layanan) + '">Edit</button></td></tr>';
+            if (!isExp || !subs.length) return mainRow;
+            return mainRow + '<tr class="sub-preview-row"><td colspan="7"><div style="font-size:11.5px;font-weight:700;color:var(--primary);margin-bottom:6px">Struktur Sub Pelayanan — ' + esc(l.nama_layanan) + ' (Kedalaman ' + stats.depth + '/4)</div><div class="sub-preview-tree">' + renderSubPreviewItems(subs, 1, '') + '</div></td></tr>';
           }).join('') + '</tbody></table></div>';
         $('btnAddLayanan').onclick = function () { openLayananModal(null); };
       });
@@ -1345,14 +1355,201 @@
     }
   }
 
+  // ─── Helper Struktur Sub Pelayanan (Rekursif Maks. 4 Tingkat) ─────────────
+  function hitungSubStats(nodes, lvl) {
+    var curLvl = lvl || 1;
+    var total = 0, maxDepth = 0;
+    (nodes || []).forEach(function (n) {
+      total += 1;
+      if (curLvl > maxDepth) maxDepth = curLvl;
+      if (Array.isArray(n.sub_layanan) && n.sub_layanan.length) {
+        var c = hitungSubStats(n.sub_layanan, curLvl + 1);
+        total += c.total;
+        if (c.depth > maxDepth) maxDepth = c.depth;
+      }
+    });
+    return { top: (nodes || []).length, total: total, depth: maxDepth };
+  }
+
+  function renderSubPreviewItems(nodes, lvl, prefix) {
+    return (nodes || []).map(function (n, idx) {
+      var num = prefix ? (prefix + '.' + (idx + 1)) : String(idx + 1);
+      var pad = (lvl - 1) * 20;
+      var line = '<div class="sub-prev-item" style="padding-left:' + pad + 'px">' +
+        '<span class="sub-lvl-pill sub-lvl-' + lvl + '">Sub ' + lvl + '</span>' +
+        '<span class="sub-prev-branch">' + esc(num) + '.</span>' +
+        '<b>' + esc(n.nama || '(Tanpa Nama)') + '</b>' +
+        (n.kode ? '<span class="mono" style="font-size:11px;color:var(--text-2)">(' + esc(n.kode) + ')</span>' : '') +
+        '<span style="font-size:11px;color:var(--text-2)">• SLA ' + esc(n.estimasi_sla_jam || 24) + 'j</span>' +
+        (n.status_aktif === 'NONAKTIF' ? '<span class="badge b-muted">Nonaktif</span>' : '') +
+        '</div>';
+      var kids = (lvl < 4 && Array.isArray(n.sub_layanan) && n.sub_layanan.length)
+        ? renderSubPreviewItems(n.sub_layanan, lvl + 1, num) : '';
+      return line + kids;
+    }).join('');
+  }
+
+  function getNodeAtPath(root, pathArr) {
+    var list = root;
+    var node = null;
+    for (var i = 0; i < pathArr.length; i++) {
+      node = list[pathArr[i]];
+      if (!node) return null;
+      if (i < pathArr.length - 1) {
+        if (!Array.isArray(node.sub_layanan)) node.sub_layanan = [];
+        list = node.sub_layanan;
+      }
+    }
+    return { list: list, index: pathArr[pathArr.length - 1], node: node };
+  }
+
+  function openSubLayananModal(lyn) {
+    if (!lyn) return;
+    var tree = JSON.parse(JSON.stringify(Array.isArray(lyn.sub_layanan) ? lyn.sub_layanan : []));
+    function genId() { return 'SUB-' + Math.random().toString(36).slice(2, 7).toUpperCase(); }
+
+    function renderNodes(nodes, lvl, pathPrefix) {
+      if (!nodes.length) return '';
+      return nodes.map(function (n, idx) {
+        var p = pathPrefix ? (pathPrefix + '.' + idx) : String(idx);
+        var canAddChild = lvl < 4;
+        var html = '<div class="sub-node lvl-' + lvl + '">' +
+          '<div class="sub-node-row">' +
+          '<span class="sub-lvl-pill sub-lvl-' + lvl + '">Sub ' + lvl + '</span>' +
+          '<input class="input" data-sub-field="nama" data-sub-path="' + p + '" value="' + esc(n.nama || '') + '" placeholder="Nama Sub Pelayanan (contoh: KTP Baru)">' +
+          '<input class="input mono" data-sub-field="kode" data-sub-path="' + p + '" value="' + esc(n.kode || '') + '" placeholder="Kode">' +
+          '<input class="input" type="number" min="1" data-sub-field="estimasi_sla_jam" data-sub-path="' + p + '" value="' + esc(n.estimasi_sla_jam || 24) + '" title="SLA (Jam)">' +
+          '<label class="switch" title="Aktif/Nonaktif"><input type="checkbox" data-sub-field="status_aktif" data-sub-path="' + p + '" ' + (n.status_aktif !== 'NONAKTIF' ? 'checked' : '') + '><span class="slider"></span></label>' +
+          '</div>' +
+          '<div class="sub-node-actions">' +
+          '<span style="font-size:11px;color:var(--text-2)">' + (canAddChild ? 'Dapat ditambah sub tingkat ' + (lvl + 1) : 'Batas maksimal: tingkat 4') + '</span>' +
+          '<div class="sub-node-btns">' +
+          (canAddChild ? '<button type="button" class="btn btn-sm btn-soft" data-sub-add="' + p + '">+ Sub ' + (lvl + 1) + '</button>' : '') +
+          '<button type="button" class="btn btn-sm btn-outline" data-sub-up="' + p + '" title="Naik"' + (idx === 0 ? ' disabled' : '') + '>↑</button>' +
+          '<button type="button" class="btn btn-sm btn-outline" data-sub-dn="' + p + '" title="Turun"' + (idx === nodes.length - 1 ? ' disabled' : '') + '>↓</button>' +
+          '<button type="button" class="btn btn-sm btn-outline" style="color:var(--danger-text);border-color:#FECACA" data-sub-del="' + p + '">Hapus</button>' +
+          '</div></div></div>';
+        if (canAddChild && Array.isArray(n.sub_layanan) && n.sub_layanan.length) {
+          html += renderNodes(n.sub_layanan, lvl + 1, p);
+        }
+        return html;
+      }).join('');
+    }
+
+    function paintModal() {
+      var stats = hitungSubStats(tree);
+      $('modalRoot').innerHTML = '<div class="overlay" id="modalBg"><div class="modal" style="max-width:780px">' +
+        '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px">' +
+        '<div><h3>Pengaturan Sub Pelayanan — ' + esc(lyn.nama_layanan) + '</h3>' +
+        '<div style="font-size:12.5px;color:var(--text-2);margin-top:3px">Kode: <span class="mono">' + esc(lyn.kode_layanan) + '</span> • Total: <b>' + stats.total + ' sub</b> • Kedalaman: <b>' + stats.depth + '/4 tingkat</b></div></div>' +
+        '<button type="button" class="btn btn-sm btn-ghost" id="btnCloseModal">' + ic('x') + '</button></div>' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap">' +
+        '<div style="font-size:12px;color:var(--text-2)">Struktur kolom: <span class="mono">Tingkat • Nama Sub • Kode • SLA (Jam) • Aktif</span></div>' +
+        '<button type="button" class="btn btn-sm btn-primary btn-sq" id="btnAddSubRoot">' + ic('plus', 'ic-sm') + ' Tambah Sub Tingkat 1</button></div>' +
+        '<div class="sub-builder" id="subBuilderBox">' +
+        (tree.length ? renderNodes(tree, 1, '') : '<div class="empty-state" style="padding:28px"><h4>Belum ada Sub Pelayanan</h4><p>Klik <b>Tambah Sub Tingkat 1</b> untuk membagi layanan ini (contoh: <b>1. KTP</b>, <b>2. KK</b>).</p></div>') +
+        '</div>' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:16px;padding-top:12px;border-top:1px solid var(--border);flex-wrap:wrap">' +
+        '<span style="font-size:11.5px;color:var(--text-2)">Perubahan disimpan ke Master Pelayanan dan dapat bercabang hingga 4 tingkat.</span>' +
+        '<div style="display:flex;gap:8px"><button type="button" class="btn btn-outline" id="btnCancelSub">Batal</button>' +
+        '<button type="button" class="btn btn-primary" id="btnSaveSub">Simpan Sub Pelayanan</button></div></div></div></div>';
+
+      $('btnCloseModal').onclick = $('btnCancelSub').onclick = closeModal;
+      $('modalBg').onclick = function (e) { if (e.target.id === 'modalBg') closeModal(); };
+      $('btnAddSubRoot').onclick = function () {
+        tree.push({ id: genId(), nama: '', kode: '', estimasi_sla_jam: Number(lyn.estimasi_sla_jam || 24), status_aktif: 'AKTIF', sub_layanan: [] });
+        paintModal();
+      };
+      var builder = $('subBuilderBox');
+      builder.oninput = function (e) {
+        var el = e.target;
+        var field = el.dataset.subField, pathStr = el.dataset.subPath;
+        if (!field || pathStr === undefined) return;
+        var ref = getNodeAtPath(tree, pathStr.split('.').map(Number));
+        if (!ref) return;
+        if (field === 'estimasi_sla_jam') ref.node[field] = Number(el.value || 24);
+        else if (field === 'kode') ref.node[field] = el.value.toUpperCase();
+        else if (field !== 'status_aktif') ref.node[field] = el.value;
+      };
+      builder.onchange = function (e) {
+        var el = e.target;
+        if (el.dataset.subField !== 'status_aktif') return;
+        var ref = getNodeAtPath(tree, el.dataset.subPath.split('.').map(Number));
+        if (ref) ref.node.status_aktif = el.checked ? 'AKTIF' : 'NONAKTIF';
+      };
+      builder.onclick = function (e) {
+        var addBtn = e.target.closest('[data-sub-add]');
+        if (addBtn) {
+          var arr = addBtn.dataset.subAdd.split('.').map(Number);
+          if (arr.length >= 4) { toast('Maksimal 4 tingkat sub pelayanan.', 'err'); return; }
+          var refA = getNodeAtPath(tree, arr);
+          if (!refA) return;
+          if (!Array.isArray(refA.node.sub_layanan)) refA.node.sub_layanan = [];
+          refA.node.sub_layanan.push({ id: genId(), nama: '', kode: '', estimasi_sla_jam: Number(refA.node.estimasi_sla_jam || 24), status_aktif: 'AKTIF', sub_layanan: [] });
+          paintModal();
+          return;
+        }
+        var delBtn = e.target.closest('[data-sub-del]');
+        if (delBtn) {
+          var refD = getNodeAtPath(tree, delBtn.dataset.subDel.split('.').map(Number));
+          if (refD) { refD.list.splice(refD.index, 1); paintModal(); }
+          return;
+        }
+        var upBtn = e.target.closest('[data-sub-up]');
+        if (upBtn) {
+          var refU = getNodeAtPath(tree, upBtn.dataset.subUp.split('.').map(Number));
+          if (refU && refU.index > 0) {
+            var tmpU = refU.list[refU.index - 1];
+            refU.list[refU.index - 1] = refU.list[refU.index];
+            refU.list[refU.index] = tmpU;
+            paintModal();
+          }
+          return;
+        }
+        var dnBtn = e.target.closest('[data-sub-dn]');
+        if (dnBtn) {
+          var refN = getNodeAtPath(tree, dnBtn.dataset.subDn.split('.').map(Number));
+          if (refN && refN.index < refN.list.length - 1) {
+            var tmpN = refN.list[refN.index + 1];
+            refN.list[refN.index + 1] = refN.list[refN.index];
+            refN.list[refN.index] = tmpN;
+            paintModal();
+          }
+          return;
+        }
+      };
+      $('btnSaveSub').onclick = function () {
+        var cleaned = tree.filter(function (x) { return String(x.nama || '').trim() !== ''; });
+        function pruneEmpty(list) {
+          return (list || []).filter(function (x) { return String(x.nama || '').trim() !== ''; }).map(function (x) {
+            return Object.assign({}, x, { nama: x.nama.trim(), sub_layanan: pruneEmpty(x.sub_layanan) });
+          });
+        }
+        var finalSub = pruneEmpty(cleaned);
+        api('layanan.simpan', Object.assign({}, lyn, { sub_layanan: finalSub }))
+          .then(function () {
+            STATE._expandedSubLyn = STATE._expandedSubLyn || {};
+            STATE._expandedSubLyn[lyn.id_layanan] = finalSub.length > 0;
+            closeModal();
+            toast('Struktur sub pelayanan disimpan.', 'ok');
+            loadAdminTab();
+          }).catch(function (err) { toast(err.message, 'err'); });
+      };
+    }
+
+    paintModal();
+  }
+
   function openLayananModal(lyn) {
     var isNew = !lyn;
-    var l = lyn || { id_layanan: 'LYN-' + ('00' + (((STATE._adminLayananRows || []).length) + 1)).slice(-2), kode_layanan: '', nama_layanan: '', kategori: 'Kependudukan', deskripsi_singkat: '', estimasi_sla_jam: 24, link_video_edukasi: '', file_id_pdf_panduan: '', file_id_formulir: '', de_template_id: '', status_aktif: 'AKTIF' };
+    var l = lyn || { id_layanan: 'LYN-' + ('00' + (((STATE._adminLayananRows || []).length) + 1)).slice(-2), kode_layanan: '', nama_layanan: '', kategori: 'Kependudukan', deskripsi_singkat: '', estimasi_sla_jam: 24, link_video_edukasi: '', file_id_pdf_panduan: '', file_id_formulir: '', de_template_id: '', status_aktif: 'AKTIF', sub_layanan: [] };
+    var existingSub = Array.isArray(l.sub_layanan) ? l.sub_layanan : [];
+    var subStats = hitungSubStats(existingSub);
     $('modalRoot').innerHTML = '<div class="overlay" id="modalBg"><form class="modal" id="formEditLyn" style="max-width:580px">' +
-      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3>' + (isNew ? 'Tambah Layanan Baru' : 'Edit Layanan — ' + esc(l.id_layanan)) + '</h3><button type="button" class="btn btn-sm btn-ghost" id="btnCloseModal">' + ic('x') + '</button></div>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3>' + (isNew ? 'Tambah Pelayanan Baru' : 'Edit Pelayanan — ' + esc(l.id_layanan)) + '</h3><button type="button" class="btn btn-sm btn-ghost" id="btnCloseModal">' + ic('x') + '</button></div>' +
       '<div class="form-grid"><div class="form-group"><label>ID Layanan <span class="req">*</span></label><input class="input mono" name="id_layanan" value="' + esc(l.id_layanan) + '" ' + (isNew ? '' : 'readonly') + ' required></div>' +
       '<div class="form-group"><label>Kode Layanan <span class="req">*</span></label><input class="input mono" name="kode_layanan" value="' + esc(l.kode_layanan) + '" placeholder="SKTM" required></div></div>' +
-      '<div class="form-group"><label>Nama Layanan <span class="req">*</span></label><input class="input" name="nama_layanan" value="' + esc(l.nama_layanan) + '" required></div>' +
+      '<div class="form-group"><label>Nama Pelayanan <span class="req">*</span></label><input class="input" name="nama_layanan" value="' + esc(l.nama_layanan) + '" required></div>' +
       '<div class="form-grid"><div class="form-group"><label>Kategori</label><select class="select" name="kategori"><option' + (l.kategori === 'Kependudukan' ? ' selected' : '') + '>Kependudukan</option><option' + (l.kategori === 'Perizinan & Usaha' ? ' selected' : '') + '>Perizinan & Usaha</option><option' + (l.kategori === 'Sosial & Kesejahteraan' ? ' selected' : '') + '>Sosial & Kesejahteraan</option><option' + (l.kategori === 'Umum & Hukum' ? ' selected' : '') + '>Umum & Hukum</option></select></div>' +
       '<div class="form-group"><label>Estimasi SLA (Jam)</label><input class="input" type="number" min="1" name="estimasi_sla_jam" value="' + esc(l.estimasi_sla_jam || 24) + '"></div></div>' +
       '<div class="form-group"><label>Deskripsi Singkat</label><textarea class="textarea" name="deskripsi_singkat" rows="2">' + esc(l.deskripsi_singkat || '') + '</textarea></div>' +
@@ -1361,9 +1558,12 @@
       '<div class="form-group"><label>Drive File ID Formulir</label><input class="input mono" name="file_id_formulir" value="' + esc(l.file_id_formulir || '') + '"></div></div>' +
       '<div class="form-grid"><div class="form-group"><label>Template Surat DE (<code class="mono">de_template_id</code>)</label><input class="input mono" name="de_template_id" value="' + esc(l.de_template_id || '') + '" placeholder="TPL-SKTM"></div>' +
       '<div class="form-group"><label>Status</label><select class="select" name="status_aktif"><option value="AKTIF"' + (l.status_aktif !== 'NONAKTIF' ? ' selected' : '') + '>AKTIF</option><option value="NONAKTIF"' + (l.status_aktif === 'NONAKTIF' ? ' selected' : '') + '>NONAKTIF</option></select></div></div>' +
-      '<div style="display:flex;justify-content:flex-end;gap:10px;margin-top:8px"><button type="button" class="btn btn-outline" id="btnCancelLyn">Batal</button><button type="submit" class="btn btn-primary">Simpan Layanan</button></div></form></div>';
+      (!isNew ? '<div style="background:var(--primary-soft);border:1px solid #C6EBD3;border-radius:10px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;margin:4px 0 8px"><div style="font-size:12.5px"><b>Sub Pelayanan (Maks. 4 Tingkat)</b><div style="color:var(--text-2);font-size:11.5px">Saat ini: ' + subStats.total + ' sub (kedalaman ' + subStats.depth + '/4)</div></div><button type="button" class="btn btn-sm btn-primary" id="btnOpenSubFromEdit">Atur Sub</button></div>' : '') +
+      '<div style="display:flex;justify-content:flex-end;gap:10px;margin-top:8px"><button type="button" class="btn btn-outline" id="btnCancelLyn">Batal</button><button type="submit" class="btn btn-primary">Simpan Pelayanan</button></div></form></div>';
     $('btnCloseModal').onclick = $('btnCancelLyn').onclick = closeModal;
     $('modalBg').onclick = function (e) { if (e.target.id === 'modalBg') closeModal(); };
+    var btnSubEdit = $('btnOpenSubFromEdit');
+    if (btnSubEdit) btnSubEdit.onclick = function () { openSubLayananModal(l); };
     $('formEditLyn').onsubmit = function (e) {
       e.preventDefault(); var fd = new FormData(e.target);
       api('layanan.simpan', {
@@ -1377,8 +1577,9 @@
         file_id_pdf_panduan: fd.get('file_id_pdf_panduan').trim(),
         file_id_formulir: fd.get('file_id_formulir').trim(),
         de_template_id: fd.get('de_template_id').trim(),
-        status_aktif: fd.get('status_aktif')
-      }).then(function () { closeModal(); toast(isNew ? 'Layanan baru berhasil ditambahkan.' : 'Perubahan layanan disimpan.', 'ok'); loadAdminTab(); }).catch(function (err) { toast(err.message, 'err'); });
+        status_aktif: fd.get('status_aktif'),
+        sub_layanan: existingSub
+      }).then(function () { closeModal(); toast(isNew ? 'Pelayanan baru berhasil ditambahkan.' : 'Perubahan pelayanan disimpan.', 'ok'); loadAdminTab(); }).catch(function (err) { toast(err.message, 'err'); });
     };
   }
 
@@ -1546,6 +1747,19 @@
     if (el) {
       var found = (STATE._adminLayananRows || []).find(function (x) { return x.id_layanan === el.dataset.editLyn; });
       openLayananModal(found || null);
+      return;
+    }
+    var sl = e.target.closest('[data-sub-lyn]');
+    if (sl) {
+      var foundSub = (STATE._adminLayananRows || []).find(function (x) { return x.id_layanan === sl.dataset.subLyn; });
+      openSubLayananModal(foundSub || null);
+      return;
+    }
+    var tp = e.target.closest('[data-toggle-subprev]');
+    if (tp) {
+      STATE._expandedSubLyn = STATE._expandedSubLyn || {};
+      STATE._expandedSubLyn[tp.dataset.toggleSubprev] = !STATE._expandedSubLyn[tp.dataset.toggleSubprev];
+      loadAdminTab();
       return;
     }
     var pkPjb = e.target.closest('[data-pick-pjb]');
