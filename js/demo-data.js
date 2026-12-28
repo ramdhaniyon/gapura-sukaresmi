@@ -12,7 +12,15 @@ window.DEMO_SEED = {
   layanan: [
     { id_layanan: 'LYN-01', kode_layanan: 'SKTM', icon: 'heart', nama_layanan: 'Surat Keterangan Tidak Mampu (SKTM)', kategori: 'Sosial & Kesejahteraan', deskripsi_singkat: 'Pengajuan rekomendasi SKTM untuk keperluan pendidikan, kesehatan, dan bantuan sosial.', estimasi_sla_jam: 24, de_template_id: 'TPL-SKTM', ada_template_de: true, link_video_edukasi: 'https://www.youtube.com/embed/dQw4w9WgXcQ' },
     { id_layanan: 'LYN-02', kode_layanan: 'IUMK', icon: 'store', nama_layanan: 'Rekomendasi Izin Usaha (IUMK)', kategori: 'Perizinan & Usaha', deskripsi_singkat: 'Penerbitan rekomendasi izin usaha mikro dan kecil bagi pelaku UMKM di Kecamatan Sukaresmi.', estimasi_sla_jam: 24, de_template_id: 'TPL-IUMK', ada_template_de: true, link_video_edukasi: '' },
-    { id_layanan: 'LYN-03', kode_layanan: 'KTPKK', icon: 'idCard', nama_layanan: 'Pengantar Pembuatan KTP-el & KK', kategori: 'Kependudukan', deskripsi_singkat: 'Surat pengantar resmi kecamatan untuk perekaman KTP-el baru, perubahan data, atau pembaruan KK.', estimasi_sla_jam: 24, de_template_id: 'TPL-KTP', ada_template_de: true, link_video_edukasi: '' },
+    { id_layanan: 'LYN-03', kode_layanan: 'KTPKK', icon: 'idCard', nama_layanan: 'Pelayanan KTP dan KK', kategori: 'Kependudukan', deskripsi_singkat: 'Surat pengantar resmi kecamatan untuk perekaman KTP-el baru, perubahan data, kehilangan, cetak ulang, atau pembaruan KK.', estimasi_sla_jam: 24, de_template_id: 'TPL-KTP', ada_template_de: true, link_video_edukasi: '', sub_layanan: [
+      { id: 'SUB-KTP', nama: 'KTP', kode: 'KTP', estimasi_sla_jam: 24, status_aktif: 'AKTIF', sub_layanan: [
+        { id: 'SUB-KTP-BARU', nama: 'KTP Baru', kode: 'KTP-BR', estimasi_sla_jam: 24, status_aktif: 'AKTIF', sub_layanan: [] },
+        { id: 'SUB-KTP-PERB', nama: 'KTP Perbaikan', kode: 'KTP-PB', estimasi_sla_jam: 24, status_aktif: 'AKTIF', sub_layanan: [] },
+        { id: 'SUB-KTP-HLG', nama: 'KTP Hilang', kode: 'KTP-HL', estimasi_sla_jam: 24, status_aktif: 'AKTIF', sub_layanan: [] },
+        { id: 'SUB-KTP-CTK', nama: 'Cetak KTP', kode: 'KTP-CT', estimasi_sla_jam: 4, status_aktif: 'AKTIF', sub_layanan: [] }
+      ]},
+      { id: 'SUB-KK', nama: 'KK', kode: 'KK', estimasi_sla_jam: 24, status_aktif: 'AKTIF', sub_layanan: [] }
+    ]},
     { id_layanan: 'LYN-04', kode_layanan: 'PINDAH', icon: 'trend', nama_layanan: 'Surat Keterangan Pindah Datang', kategori: 'Kependudukan', deskripsi_singkat: 'Rekomendasi perpindahan penduduk antar-kecamatan atau antar-kabupaten sesuai syarat Disdukcapil.', estimasi_sla_jam: 48, de_template_id: 'TPL-PNDH', ada_template_de: true, link_video_edukasi: '' },
     { id_layanan: 'LYN-05', kode_layanan: 'DOMUS', icon: 'building', nama_layanan: 'Surat Keterangan Domisili Usaha', kategori: 'Perizinan & Usaha', deskripsi_singkat: 'Pengesahan domisili tempat usaha atau lembaga berbadan hukum di wilayah Kecamatan Sukaresmi.', estimasi_sla_jam: 24, de_template_id: 'TPL-DOM', ada_template_de: true, link_video_edukasi: '' },
     { id_layanan: 'LYN-06', kode_layanan: 'LEGAL', icon: 'shieldCheck', nama_layanan: 'Legalisasi Dokumen & Surat', kategori: 'Umum & Hukum', deskripsi_singkat: 'Pengesahan fotokopi dokumen kependudukan dan surat keterangan tingkat desa/kecamatan.', estimasi_sla_jam: 4, de_template_id: 'TPL-LEG', ada_template_de: true, link_video_edukasi: '' },
