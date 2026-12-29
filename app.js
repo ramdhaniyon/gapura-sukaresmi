@@ -1174,7 +1174,7 @@
           '<th>Level</th>' +
           '<th>Kategori</th>' +
           '<th>SLA</th>' +
-          '<th>Status Aset</th>' +
+          '<th>Status Aset (Video · PDF · Form · Roadmap)</th>' +
           '<th>Aktif</th>' +
           '<th class="col-aksi">Aksi</th>' +
           '</tr></thead><tbody>' +
@@ -1193,17 +1193,18 @@
             } else {
               leadHtml = '<span class="hier-arrow ' + (it.level === 4 ? 'l4' : '') + '">↳</span>';
             }
-            var assets = [];
-            if (it.level === 1) {
-              assets.push('<span class="asset-pill ' + (it.raw.link_video_edukasi ? 'ok' : 'off') + '">Video</span>');
-              assets.push('<span class="asset-pill ' + (it.raw.file_id_pdf_panduan ? 'ok' : 'off') + '">PDF</span>');
-              assets.push('<span class="asset-pill ' + (it.raw.file_id_formulir ? 'ok' : 'off') + '">Form</span>');
-            } else {
-              if (it.raw.file_id_pdf_panduan || it.level < 4) assets.push('<span class="asset-pill ok">PDF</span>');
-              assets.push('<span class="asset-pill ok">Form</span>');
-              if (it.level === 4 || it.raw.de_template_id) assets.push('<span class="asset-pill de">DE</span>');
-            }
             var pStr = it.path.join('.');
+            var af = getAssetFlags(it.raw);
+            var assetDefs = [
+              ['video', 'Video'],
+              ['pdf', 'PDF'],
+              ['form', 'Form'],
+              ['roadmap', 'Roadmap']
+            ];
+            var assets = assetDefs.map(function (ad) {
+              var on = !!af[ad[0]];
+              return '<button type="button" class="asset-pill ' + (on ? 'ok' : 'off') + '" aria-pressed="' + (on ? 'true' : 'false') + '" data-toggle-asset="' + ad[0] + '" data-asset-root="' + esc(it.rootId) + '" data-sub-path="' + esc(pStr) + '" data-asset-code="' + esc(it.code) + '" title="Klik untuk ' + (on ? 'menonaktifkan' : 'mengaktifkan') + ' ' + ad[1] + '">' + ad[1] + '</button>';
+            });
             var addSubBtn = it.level < 4
               ? '<button type="button" class="act-pill sub" data-add-subnode="' + esc(it.rootId) + '" data-sub-path="' + esc(pStr) + '" data-next-lvl="' + (it.level + 1) + '">+ Sub</button>'
               : '';
@@ -1452,6 +1453,35 @@
   }
 
   // ─── Helper Struktur Sub Pelayanan (Rekursif Maks. 4 Tingkat) ─────────────
+  function getAssetFlags(obj) {
+    var o = obj || {};
+    var a = o.aset_aktif;
+    if (a && typeof a === 'object') {
+      return {
+        video: !!a.video,
+        pdf: !!a.pdf,
+        form: !!a.form,
+        roadmap: !!a.roadmap
+      };
+    }
+    return {
+      video: !!o.link_video_edukasi,
+      pdf: !!o.file_id_pdf_panduan,
+      form: !!o.file_id_formulir,
+      roadmap: Array.isArray(o.roadmap) ? o.roadmap.length > 0 : true
+    };
+  }
+
+  function renderAssetConfigHtml(af) {
+    return '<div class="form-group" style="margin-top:4px"><label>Pengaturan Status Aset Terpisah</label>' +
+      '<div class="asset-grid-2x2">' +
+      '<label class="asset-check-card"><span>Video Edukasi</span><input type="checkbox" name="aset_video"' + (af.video ? ' checked' : '') + '></label>' +
+      '<label class="asset-check-card"><span>PDF Panduan</span><input type="checkbox" name="aset_pdf"' + (af.pdf ? ' checked' : '') + '></label>' +
+      '<label class="asset-check-card"><span>Form Pengajuan</span><input type="checkbox" name="aset_form"' + (af.form ? ' checked' : '') + '></label>' +
+      '<label class="asset-check-card"><span>Roadmap Alur</span><input type="checkbox" name="aset_roadmap"' + (af.roadmap ? ' checked' : '') + '></label>' +
+      '</div></div>';
+  }
+
   function flattenLayananHierarchy(rows, collapsedMap, q) {
     var out = [];
     (rows || []).forEach(function (l, rIdx) {
@@ -1503,7 +1533,7 @@
     var parentPath = opts.parentPath || [];
     var editPath = opts.path || [];
     var targetLvl = isAdd ? opts.nextLevel : (editPath.length + 1);
-    var curNode = isAdd ? { nama: '', kode: '', estimasi_sla_jam: Number(root.estimasi_sla_jam || 24), status_aktif: 'AKTIF', file_id_pdf_panduan: '', de_template_id: '', sub_layanan: [] }
+    var curNode = isAdd ? { nama: '', kode: '', estimasi_sla_jam: Number(root.estimasi_sla_jam || 24), status_aktif: 'AKTIF', link_video_edukasi: '', file_id_pdf_panduan: '', file_id_formulir: '', de_template_id: '', sub_layanan: [] }
       : getNodeAtPath(root.sub_layanan || [], editPath).node;
     if (!curNode) return;
 
@@ -1526,10 +1556,14 @@
       '<div class="form-group"><label>Kode Sub-Layanan</label><input class="input mono" name="kode" value="' + esc(curNode.kode || '') + '" placeholder="KTP-BR"></div>' +
       '<div class="form-group"><label>Estimasi SLA (Jam)</label><input class="input" type="number" min="1" name="estimasi_sla_jam" value="' + esc(curNode.estimasi_sla_jam || 24) + '"></div></div>' +
       '<div class="form-group"><label>Nama Sub-Layanan <span class="req">*</span></label><input class="input" name="nama" value="' + esc(curNode.nama || '') + '" placeholder="Contoh: KTP Baru / SKTM Pendidikan" required></div>' +
+      '<div class="form-group"><label>Link Video Edukasi (Embed URL)</label><input class="input" name="link_video_edukasi" value="' + esc(curNode.link_video_edukasi || '') + '" placeholder="https://www.youtube.com/embed/..."></div>' +
       '<div class="form-grid">' +
       '<div class="form-group"><label>Drive File ID — PDF Panduan</label><input class="input mono" name="file_id_pdf_panduan" value="' + esc(curNode.file_id_pdf_panduan || '') + '" placeholder="Opsional"></div>' +
-      '<div class="form-group"><label>Template DE (<code class="mono">de_template_id</code>)</label><input class="input mono" name="de_template_id" value="' + esc(curNode.de_template_id || '') + '" placeholder="Opsional"></div></div>' +
-      '<div class="form-group"><label>Status</label><select class="select" name="status_aktif"><option value="AKTIF"' + (curNode.status_aktif !== 'NONAKTIF' ? ' selected' : '') + '>AKTIF</option><option value="NONAKTIF"' + (curNode.status_aktif === 'NONAKTIF' ? ' selected' : '') + '>NONAKTIF</option></select></div>' +
+      '<div class="form-group"><label>Drive File ID — Formulir</label><input class="input mono" name="file_id_formulir" value="' + esc(curNode.file_id_formulir || '') + '" placeholder="Opsional"></div></div>' +
+      '<div class="form-grid">' +
+      '<div class="form-group"><label>Template DE (<code class="mono">de_template_id</code>)</label><input class="input mono" name="de_template_id" value="' + esc(curNode.de_template_id || '') + '" placeholder="Opsional"></div>' +
+      '<div class="form-group"><label>Status</label><select class="select" name="status_aktif"><option value="AKTIF"' + (curNode.status_aktif !== 'NONAKTIF' ? ' selected' : '') + '>AKTIF</option><option value="NONAKTIF"' + (curNode.status_aktif === 'NONAKTIF' ? ' selected' : '') + '>NONAKTIF</option></select></div></div>' +
+      renderAssetConfigHtml(getAssetFlags(curNode)) +
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px">' +
       (!isAdd ? '<button type="button" class="btn btn-sm btn-outline" style="color:var(--danger-text);border-color:#FECACA" id="btnDelHierSub">Hapus Sub</button>' : '<span></span>') +
       '<div style="display:flex;gap:8px"><button type="button" class="btn btn-outline" id="btnCancelHier">Batal</button><button type="submit" class="btn btn-primary">Simpan Perubahan</button></div></div></form></div>';
@@ -1549,14 +1583,23 @@
       e.preventDefault();
       var fd = new FormData(e.target);
       var cloned = JSON.parse(JSON.stringify(root.sub_layanan || []));
+      var newAssets = {
+        video: !!fd.get('aset_video'),
+        pdf: !!fd.get('aset_pdf'),
+        form: !!fd.get('aset_form'),
+        roadmap: !!fd.get('aset_roadmap')
+      };
       var newData = {
         id: isAdd ? ('SUB-' + Math.random().toString(36).slice(2, 7).toUpperCase()) : curNode.id,
         nama: fd.get('nama').trim(),
         kode: fd.get('kode').trim().toUpperCase(),
         estimasi_sla_jam: Number(fd.get('estimasi_sla_jam') || 24),
+        link_video_edukasi: fd.get('link_video_edukasi').trim(),
         file_id_pdf_panduan: fd.get('file_id_pdf_panduan').trim(),
+        file_id_formulir: fd.get('file_id_formulir').trim(),
         de_template_id: fd.get('de_template_id').trim(),
         status_aktif: fd.get('status_aktif'),
+        aset_aktif: newAssets,
         sub_layanan: isAdd ? [] : (curNode.sub_layanan || [])
       };
       if (isAdd) {
@@ -1785,6 +1828,7 @@
       '<div class="form-group"><label>Drive File ID Formulir</label><input class="input mono" name="file_id_formulir" value="' + esc(l.file_id_formulir || '') + '"></div></div>' +
       '<div class="form-grid"><div class="form-group"><label>Template Surat DE (<code class="mono">de_template_id</code>)</label><input class="input mono" name="de_template_id" value="' + esc(l.de_template_id || '') + '" placeholder="TPL-SKTM"></div>' +
       '<div class="form-group"><label>Status</label><select class="select" name="status_aktif"><option value="AKTIF"' + (l.status_aktif !== 'NONAKTIF' ? ' selected' : '') + '>AKTIF</option><option value="NONAKTIF"' + (l.status_aktif === 'NONAKTIF' ? ' selected' : '') + '>NONAKTIF</option></select></div></div>' +
+      renderAssetConfigHtml(getAssetFlags(l)) +
       (!isNew ? '<div style="background:var(--primary-soft);border:1px solid #C6EBD3;border-radius:10px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;margin:4px 0 8px"><div style="font-size:12.5px"><b>Sub Pelayanan (Maks. 4 Tingkat)</b><div style="color:var(--text-2);font-size:11.5px">Saat ini: ' + subStats.total + ' sub (kedalaman ' + subStats.depth + '/4)</div></div><button type="button" class="btn btn-sm btn-primary" id="btnOpenSubFromEdit">Atur Sub</button></div>' : '') +
       '<div style="display:flex;justify-content:flex-end;gap:10px;margin-top:8px"><button type="button" class="btn btn-outline" id="btnCancelLyn">Batal</button><button type="submit" class="btn btn-primary">Simpan Pelayanan</button></div></form></div>';
     $('btnCloseModal').onclick = $('btnCancelLyn').onclick = closeModal;
@@ -1805,6 +1849,12 @@
         file_id_formulir: fd.get('file_id_formulir').trim(),
         de_template_id: fd.get('de_template_id').trim(),
         status_aktif: fd.get('status_aktif'),
+        aset_aktif: {
+          video: !!fd.get('aset_video'),
+          pdf: !!fd.get('aset_pdf'),
+          form: !!fd.get('aset_form'),
+          roadmap: !!fd.get('aset_roadmap')
+        },
         sub_layanan: existingSub
       }).then(function () { closeModal(); toast(isNew ? 'Pelayanan baru berhasil ditambahkan.' : 'Perubahan pelayanan disimpan.', 'ok'); loadAdminTab(); }).catch(function (err) { toast(err.message, 'err'); });
     };
@@ -2023,6 +2073,35 @@
         payload = Object.assign({}, tRoot, { sub_layanan: clSub });
       }
       api('layanan.simpan', payload).then(function () { toast('Status layanan diperbarui.', 'ok'); loadAdminTab(); }).catch(function (err) { toast(err.message, 'err'); });
+      return;
+    }
+    var astBtn = e.target.closest('[data-toggle-asset]');
+    if (astBtn) {
+      var aKey = astBtn.dataset.toggleAsset;
+      var aLbl = astBtn.textContent.trim();
+      var aCode = astBtn.dataset.assetCode || astBtn.dataset.assetRoot;
+      var aRoot = (STATE._adminLayananRows || []).find(function (x) { return x.id_layanan === astBtn.dataset.assetRoot; });
+      if (!aRoot) return;
+      var aPayload, nextState;
+      if (!astBtn.dataset.subPath) {
+        var curAf = getAssetFlags(aRoot);
+        nextState = !curAf[aKey];
+        curAf[aKey] = nextState;
+        aPayload = Object.assign({}, aRoot, { aset_aktif: curAf });
+      } else {
+        var clSubA = JSON.parse(JSON.stringify(aRoot.sub_layanan || []));
+        var refA2 = getNodeAtPath(clSubA, astBtn.dataset.subPath.split('.').map(Number));
+        if (!refA2 || !refA2.node) return;
+        var curAf2 = getAssetFlags(refA2.node);
+        nextState = !curAf2[aKey];
+        curAf2[aKey] = nextState;
+        refA2.node.aset_aktif = curAf2;
+        aPayload = Object.assign({}, aRoot, { sub_layanan: clSubA });
+      }
+      api('layanan.simpan', aPayload).then(function () {
+        toast('Status aset ' + aLbl + ' (' + aCode + '): ' + (nextState ? 'Aktif' : 'Nonaktif'), 'ok');
+        loadAdminTab();
+      }).catch(function (err) { toast(err.message, 'err'); });
       return;
     }
     var pkPjb = e.target.closest('[data-pick-pjb]');

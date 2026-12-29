@@ -762,7 +762,19 @@ tbody tr:last-child td { border-bottom: none; }
 }
 .asset-pill.ok { background: #DCFCE7; color: #166534; }
 .asset-pill.de { background: #DBEAFE; color: #1D4ED8; }
-.asset-pill.off { background: #F1F5F9; color: #64748B; }
+.asset-pill.off { background: #F1F5F9; color: #64748B; text-decoration: line-through; }
+button.asset-pill { border: none; cursor: pointer; transition: background 0.15s ease, color 0.15s ease, transform 0.1s ease; }
+button.asset-pill:hover { filter: brightness(0.95); }
+button.asset-pill:active { transform: scale(0.96); }
+.asset-grid-2x2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.asset-check-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  border: 1px solid var(--border); background: var(--bg); border-radius: 9px;
+  padding: 8px 11px; font-size: 12.5px; font-weight: 600; color: var(--text); cursor: pointer;
+}
+.asset-check-card:hover { border-color: rgba(27, 67, 50, 0.35); background: #fff; }
+.asset-check-card input { width: 15px; height: 15px; accent-color: var(--primary); cursor: pointer; }
+@media (max-width: 520px) { .asset-grid-2x2 { grid-template-columns: 1fr; } }
 .hier-chk { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; vertical-align: middle; }
 .hier-actions { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; white-space: nowrap; }
 .act-pill {
