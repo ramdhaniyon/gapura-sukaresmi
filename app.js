@@ -1155,26 +1155,79 @@
     if (tab === 'layanan') {
       api('layanan.list').then(function (rows) {
         STATE._adminLayananRows = rows;
-        STATE._expandedSubLyn = STATE._expandedSubLyn || {};
-        box.innerHTML = '<div class="filter-row"><div><h3 style="font-size:16px">Daftar Master Pelayanan Publik</h3><div style="font-size:12px;color:var(--text-2);margin-top:2px">Kelola layanan utama dan struktur <b>Sub Pelayanan hingga 4 tingkat</b> (contoh: KTP &amp; KK → KTP → KTP Baru).</div></div>' +
-          '<button class="btn btn-sm btn-primary btn-sq" id="btnAddLayanan">' + ic('plus', 'ic-sm') + ' Tambah Pelayanan</button></div>' +
-          '<div class="table-wrap"><table><thead><tr><th>Kode</th><th>Nama Pelayanan</th><th>Kategori</th><th>Sub Pelayanan (Maks. 4)</th><th>Indikator Aset</th><th>Aktif</th><th style="text-align:right">Aksi</th></tr></thead><tbody>' +
-          rows.map(function (l) {
-            var subs = Array.isArray(l.sub_layanan) ? l.sub_layanan : [];
-            var stats = hitungSubStats(subs);
-            var isExp = !!STATE._expandedSubLyn[l.id_layanan];
-            var subBtn = stats.total > 0
-              ? '<button class="sub-chip-btn" data-toggle-subprev="' + esc(l.id_layanan) + '">' + (isExp ? '▾ ' : '▸ ') + stats.top + ' Sub (' + stats.total + ' total)</button>'
-              : '<button class="sub-chip-btn empty" data-sub-lyn="' + esc(l.id_layanan) + '">+ Tambah Sub</button>';
-            var mainRow = '<tr><td class="mono" style="font-weight:700;color:var(--primary)">' + esc(l.kode_layanan) + '</td><td><b>' + esc(l.nama_layanan) + '</b><div style="font-size:11.5px;color:var(--text-2)">SLA ' + esc(l.estimasi_sla_jam) + ' Jam</div></td><td>' + esc(l.kategori) + '</td>' +
-              '<td>' + subBtn + '</td>' +
-              '<td><div style="display:flex;gap:4px;flex-wrap:wrap"><span class="badge ' + (l.link_video_edukasi ? 'b-ok' : 'b-muted') + '">Video</span><span class="badge ' + (l.file_id_pdf_panduan ? 'b-ok' : 'b-muted') + '">PDF</span><span class="badge ' + (l.file_id_formulir ? 'b-ok' : 'b-muted') + '">Form</span><span class="badge ' + (l.de_template_id ? 'b-info' : 'b-muted') + '">Template DE</span></div></td>' +
-              '<td><label class="switch"><input type="checkbox" ' + ((l.status_aktif || 'AKTIF') === 'AKTIF' ? 'checked' : '') + ' data-toggle-lyn="' + esc(l.id_layanan) + '"><span class="slider"></span></label></td>' +
-              '<td style="text-align:right;white-space:nowrap"><button class="btn btn-sm btn-soft" style="margin-right:5px" data-sub-lyn="' + esc(l.id_layanan) + '">Atur Sub</button><button class="btn btn-sm btn-outline" data-edit-lyn="' + esc(l.id_layanan) + '">Edit</button></td></tr>';
-            if (!isExp || !subs.length) return mainRow;
-            return mainRow + '<tr class="sub-preview-row"><td colspan="7"><div style="font-size:11.5px;font-weight:700;color:var(--primary);margin-bottom:6px">Struktur Sub Pelayanan — ' + esc(l.nama_layanan) + ' (Kedalaman ' + stats.depth + '/4)</div><div class="sub-preview-tree">' + renderSubPreviewItems(subs, 1, '') + '</div></td></tr>';
-          }).join('') + '</tbody></table></div>';
+        STATE._collapsedRootLyn = STATE._collapsedRootLyn || {};
+        var q = (STATE._lynSearch || '').toLowerCase().trim();
+        var flat = flattenLayananHierarchy(rows, STATE._collapsedRootLyn, q);
+        var totalSub = 0;
+        rows.forEach(function (r) { totalSub += hitungSubStats(r.sub_layanan).total; });
+
+        box.innerHTML =
+          '<div class="filter-row" style="margin-bottom:14px">' +
+          '<div class="search-box" style="min-width:260px;max-width:340px;flex:1">' + ic('search', 'ic-sm') +
+          '<input id="lynSearchIn" type="search" placeholder="Cari kode atau nama layanan..." value="' + esc(STATE._lynSearch || '') + '"></div>' +
+          '<button class="btn btn-sm btn-primary btn-sq" id="btnAddLayanan">' + ic('plus', 'ic-sm') + ' Tambah / Edit Layanan</button></div>' +
+
+          '<div class="hier-table-wrap"><div class="hier-scroll"><table class="hier-table">' +
+          '<thead><tr>' +
+          '<th>Urutan</th>' +
+          '<th>Kode &amp; Hierarki Layanan (Maks. 4 Level)</th>' +
+          '<th>Level</th>' +
+          '<th>Kategori</th>' +
+          '<th>SLA</th>' +
+          '<th>Status Aset</th>' +
+          '<th>Aktif</th>' +
+          '<th class="col-aksi">Aksi</th>' +
+          '</tr></thead><tbody>' +
+          (flat.length ? flat.map(function (it) {
+            var isChild = it.level > 1;
+            var isCollapsed = !!STATE._collapsedRootLyn[it.rootId];
+            var lvlLbl = it.level === 1 ? 'L1 · Induk' : (it.level === 4 ? 'L4 · Varian' : 'L' + it.level + ' · Sub');
+            var catLow = String(it.kategori || '').toLowerCase();
+            var catCls = (catLow.indexOf('sosial') >= 0 || catLow.indexOf('izin') >= 0 || catLow.indexOf('usaha') >= 0) ? 'green' : 'muted';
+            var catShort = catLow.indexOf('sosial') >= 0 ? 'Sosial' : (catLow.indexOf('izin') >= 0 || catLow.indexOf('usaha') >= 0 ? 'Perizinan' : (catLow.indexOf('kependudukan') >= 0 ? 'Kependudukan' : 'Umum'));
+            var leadHtml = '';
+            if (it.level === 1) {
+              leadHtml = it.hasChildren
+                ? '<button type="button" class="hier-toggle" data-toggle-hierroot="' + esc(it.rootId) + '" title="' + (isCollapsed ? 'Tampilkan sub-pelayanan' : 'Sembunyikan sub-pelayanan') + '">' + (isCollapsed ? '▸' : '▾') + '</button>'
+                : '<span class="hier-toggle-spacer"></span>';
+            } else {
+              leadHtml = '<span class="hier-arrow ' + (it.level === 4 ? 'l4' : '') + '">↳</span>';
+            }
+            var assets = [];
+            if (it.level === 1) {
+              assets.push('<span class="asset-pill ' + (it.raw.link_video_edukasi ? 'ok' : 'off') + '">Video</span>');
+              assets.push('<span class="asset-pill ' + (it.raw.file_id_pdf_panduan ? 'ok' : 'off') + '">PDF</span>');
+              assets.push('<span class="asset-pill ' + (it.raw.file_id_formulir ? 'ok' : 'off') + '">Form</span>');
+            } else {
+              if (it.raw.file_id_pdf_panduan || it.level < 4) assets.push('<span class="asset-pill ok">PDF</span>');
+              assets.push('<span class="asset-pill ok">Form</span>');
+              if (it.level === 4 || it.raw.de_template_id) assets.push('<span class="asset-pill de">DE</span>');
+            }
+            var pStr = it.path.join('.');
+            var addSubBtn = it.level < 4
+              ? '<button type="button" class="act-pill sub" data-add-subnode="' + esc(it.rootId) + '" data-sub-path="' + esc(pStr) + '" data-next-lvl="' + (it.level + 1) + '">+ Sub</button>'
+              : '';
+            var editBtn = '<button type="button" class="act-pill edit" data-edit-subnode="' + esc(it.rootId) + '" data-sub-path="' + esc(pStr) + '">Edit</button>';
+            return '<tr class="' + (isChild ? 'hier-row-child' : '') + '">' +
+              '<td class="mono" style="color:var(--text-2);font-size:12px;white-space:nowrap">' + esc(it.urutan) + '</td>' +
+              '<td><div class="hier-cell lvl-' + it.level + '">' + leadHtml + '<span class="hier-code">' + esc(it.code) + '</span><span class="hier-name l' + it.level + '">' + esc(it.nama) + '</span></div></td>' +
+              '<td><span class="lvl-pill lvl-' + it.level + '">' + lvlLbl + '</span></td>' +
+              '<td><span class="cat-pill ' + catCls + '">' + esc(catShort) + '</span></td>' +
+              '<td class="mono" style="white-space:nowrap">' + esc(it.sla) + ' Jam</td>' +
+              '<td><div class="asset-pills">' + assets.join('') + '</div></td>' +
+              '<td><input type="checkbox" class="hier-chk" ' + (it.aktif ? 'checked' : '') + ' data-toggle-hier="' + esc(it.rootId) + '" data-sub-path="' + esc(pStr) + '" aria-label="Aktifkan ' + esc(it.nama) + '"></td>' +
+              '<td style="text-align:right"><div class="hier-actions">' + addSubBtn + editBtn + '</div></td></tr>';
+          }).join('') : '<tr><td colspan="8" style="text-align:center;color:var(--text-2);padding:28px">Tidak ada layanan yang cocok dengan pencarian.</td></tr>') +
+          '</tbody></table></div>' +
+          '<div class="hier-foot">Menampilkan <b>' + rows.length + '</b> layanan utama &amp; <b>' + totalSub + '</b> sub-pelayanan (maks. 4 level: <code class="mono" style="color:var(--primary)">L1 → L2 → L3 → L4</code>), masing-masing tertaut ke <code class="mono" style="color:var(--primary)">de_template_id</code>.</div></div>';
+
         $('btnAddLayanan').onclick = function () { openLayananModal(null); };
+        $('lynSearchIn').oninput = function () {
+          STATE._lynSearch = this.value;
+          var pos = this.selectionStart;
+          loadAdminTab();
+          setTimeout(function () { var el = $('lynSearchIn'); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (_) {} } }, 0);
+        };
       });
     } else if (tab === 'template') {
       Promise.all([api('de.template.list'), api('layanan.list')]).then(function (allRes) {
@@ -1399,6 +1452,137 @@
   }
 
   // ─── Helper Struktur Sub Pelayanan (Rekursif Maks. 4 Tingkat) ─────────────
+  function flattenLayananHierarchy(rows, collapsedMap, q) {
+    var out = [];
+    (rows || []).forEach(function (l, rIdx) {
+      var ord1 = ('00' + (rIdx + 1)).slice(-2);
+      var subs = Array.isArray(l.sub_layanan) ? l.sub_layanan : [];
+      var rootItems = [];
+      function walk(nodes, lvl, ordPrefix, codePrefix, pathPrefix) {
+        (nodes || []).forEach(function (n, idx) {
+          var curOrd = lvl === 4 ? (ordPrefix + String.fromCharCode(97 + (idx % 26))) : (ordPrefix + '.' + (idx + 1));
+          var curCode = n.kode || (codePrefix + '.' + (lvl === 4 ? String.fromCharCode(97 + (idx % 26)) : (idx + 1)));
+          var curPath = pathPrefix.concat([idx]);
+          var kids = (lvl < 4 && Array.isArray(n.sub_layanan)) ? n.sub_layanan : [];
+          rootItems.push({
+            level: lvl, rootId: l.id_layanan, path: curPath, urutan: curOrd,
+            code: curCode, nama: n.nama || '(Tanpa Nama)', kategori: n.kategori || l.kategori || 'Umum',
+            sla: n.estimasi_sla_jam || l.estimasi_sla_jam || 24,
+            aktif: n.status_aktif !== 'NONAKTIF', hasChildren: kids.length > 0, raw: n
+          });
+          if (kids.length) walk(kids, lvl + 1, curOrd, curCode, curPath);
+        });
+      }
+      walk(subs, 2, ord1, l.id_layanan || l.kode_layanan, []);
+      var rootEntry = {
+        level: 1, rootId: l.id_layanan, path: [], urutan: ord1,
+        code: l.id_layanan || l.kode_layanan, nama: l.nama_layanan, kategori: l.kategori || 'Umum',
+        sla: l.estimasi_sla_jam || 24, aktif: (l.status_aktif || 'AKTIF') === 'AKTIF',
+        hasChildren: subs.length > 0, raw: l
+      };
+      if (q) {
+        var rMatch = (rootEntry.code + ' ' + rootEntry.nama + ' ' + (l.kode_layanan || '')).toLowerCase().indexOf(q) >= 0;
+        var matchedKids = rootItems.filter(function (c) { return (c.code + ' ' + c.nama).toLowerCase().indexOf(q) >= 0; });
+        if (rMatch) { out.push(rootEntry); rootItems.forEach(function (c) { out.push(c); }); }
+        else if (matchedKids.length) { out.push(rootEntry); matchedKids.forEach(function (c) { out.push(c); }); }
+      } else {
+        out.push(rootEntry);
+        if (!collapsedMap || !collapsedMap[l.id_layanan]) {
+          rootItems.forEach(function (c) { out.push(c); });
+        }
+      }
+    });
+    return out;
+  }
+
+  function openHierNodeModal(opts) {
+    var rows = STATE._adminLayananRows || [];
+    var root = rows.find(function (x) { return x.id_layanan === opts.rootId; });
+    if (!root) return;
+    var isAdd = opts.mode === 'add-sub';
+    var parentPath = opts.parentPath || [];
+    var editPath = opts.path || [];
+    var targetLvl = isAdd ? opts.nextLevel : (editPath.length + 1);
+    var curNode = isAdd ? { nama: '', kode: '', estimasi_sla_jam: Number(root.estimasi_sla_jam || 24), status_aktif: 'AKTIF', file_id_pdf_panduan: '', de_template_id: '', sub_layanan: [] }
+      : getNodeAtPath(root.sub_layanan || [], editPath).node;
+    if (!curNode) return;
+
+    var parentLabel = root.id_layanan + ' · ' + root.nama_layanan + ' (L1)';
+    if (isAdd && parentPath.length) {
+      var pref = getNodeAtPath(root.sub_layanan || [], parentPath);
+      if (pref && pref.node) parentLabel = (pref.node.kode || 'SUB') + ' · ' + pref.node.nama + ' (L' + (parentPath.length + 1) + ')';
+    } else if (!isAdd && editPath.length > 1) {
+      var pref2 = getNodeAtPath(root.sub_layanan || [], editPath.slice(0, -1));
+      if (pref2 && pref2.node) parentLabel = (pref2.node.kode || 'SUB') + ' · ' + pref2.node.nama + ' (L' + editPath.length + ')';
+    }
+
+    $('modalRoot').innerHTML = '<div class="overlay" id="modalBg"><form class="modal" id="formHierSub" style="max-width:540px">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><h3>' + (isAdd ? 'Tambah Sub-Pelayanan (Level ' + targetLvl + ')' : 'Edit Sub-Pelayanan (Level ' + targetLvl + ')') + '</h3>' +
+      '<button type="button" class="btn btn-sm btn-ghost" id="btnCloseModal">' + ic('x') + '</button></div>' +
+      '<div class="form-grid">' +
+      '<div class="form-group"><label>Level Layanan</label><input class="input" value="Level ' + targetLvl + ' — ' + (targetLvl === 4 ? 'Varian Spesifik' : 'Sub-Layanan') + '" readonly></div>' +
+      '<div class="form-group"><label>Induk Layanan (Parent)</label><input class="input" value="' + esc(parentLabel) + '" readonly></div></div>' +
+      '<div class="form-grid">' +
+      '<div class="form-group"><label>Kode Sub-Layanan</label><input class="input mono" name="kode" value="' + esc(curNode.kode || '') + '" placeholder="KTP-BR"></div>' +
+      '<div class="form-group"><label>Estimasi SLA (Jam)</label><input class="input" type="number" min="1" name="estimasi_sla_jam" value="' + esc(curNode.estimasi_sla_jam || 24) + '"></div></div>' +
+      '<div class="form-group"><label>Nama Sub-Layanan <span class="req">*</span></label><input class="input" name="nama" value="' + esc(curNode.nama || '') + '" placeholder="Contoh: KTP Baru / SKTM Pendidikan" required></div>' +
+      '<div class="form-grid">' +
+      '<div class="form-group"><label>Drive File ID — PDF Panduan</label><input class="input mono" name="file_id_pdf_panduan" value="' + esc(curNode.file_id_pdf_panduan || '') + '" placeholder="Opsional"></div>' +
+      '<div class="form-group"><label>Template DE (<code class="mono">de_template_id</code>)</label><input class="input mono" name="de_template_id" value="' + esc(curNode.de_template_id || '') + '" placeholder="Opsional"></div></div>' +
+      '<div class="form-group"><label>Status</label><select class="select" name="status_aktif"><option value="AKTIF"' + (curNode.status_aktif !== 'NONAKTIF' ? ' selected' : '') + '>AKTIF</option><option value="NONAKTIF"' + (curNode.status_aktif === 'NONAKTIF' ? ' selected' : '') + '>NONAKTIF</option></select></div>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px">' +
+      (!isAdd ? '<button type="button" class="btn btn-sm btn-outline" style="color:var(--danger-text);border-color:#FECACA" id="btnDelHierSub">Hapus Sub</button>' : '<span></span>') +
+      '<div style="display:flex;gap:8px"><button type="button" class="btn btn-outline" id="btnCancelHier">Batal</button><button type="submit" class="btn btn-primary">Simpan Perubahan</button></div></div></form></div>';
+
+    $('btnCloseModal').onclick = $('btnCancelHier').onclick = closeModal;
+    $('modalBg').onclick = function (e) { if (e.target.id === 'modalBg') closeModal(); };
+    var delBtn = $('btnDelHierSub');
+    if (delBtn) delBtn.onclick = function () {
+      var cloned = JSON.parse(JSON.stringify(root.sub_layanan || []));
+      var refD = getNodeAtPath(cloned, editPath);
+      if (refD) refD.list.splice(refD.index, 1);
+      api('layanan.simpan', Object.assign({}, root, { sub_layanan: cloned }))
+        .then(function () { closeModal(); toast('Sub-pelayanan dihapus.', 'ok'); loadAdminTab(); })
+        .catch(function (err) { toast(err.message, 'err'); });
+    };
+    $('formHierSub').onsubmit = function (e) {
+      e.preventDefault();
+      var fd = new FormData(e.target);
+      var cloned = JSON.parse(JSON.stringify(root.sub_layanan || []));
+      var newData = {
+        id: isAdd ? ('SUB-' + Math.random().toString(36).slice(2, 7).toUpperCase()) : curNode.id,
+        nama: fd.get('nama').trim(),
+        kode: fd.get('kode').trim().toUpperCase(),
+        estimasi_sla_jam: Number(fd.get('estimasi_sla_jam') || 24),
+        file_id_pdf_panduan: fd.get('file_id_pdf_panduan').trim(),
+        de_template_id: fd.get('de_template_id').trim(),
+        status_aktif: fd.get('status_aktif'),
+        sub_layanan: isAdd ? [] : (curNode.sub_layanan || [])
+      };
+      if (isAdd) {
+        if (!parentPath.length) cloned.push(newData);
+        else {
+          var prefA = getNodeAtPath(cloned, parentPath);
+          if (prefA && prefA.node) {
+            if (!Array.isArray(prefA.node.sub_layanan)) prefA.node.sub_layanan = [];
+            prefA.node.sub_layanan.push(newData);
+          }
+        }
+      } else {
+        var refE = getNodeAtPath(cloned, editPath);
+        if (refE) refE.list[refE.index] = newData;
+      }
+      api('layanan.simpan', Object.assign({}, root, { sub_layanan: cloned }))
+        .then(function () {
+          STATE._collapsedRootLyn = STATE._collapsedRootLyn || {};
+          STATE._collapsedRootLyn[root.id_layanan] = false;
+          closeModal();
+          toast('Hierarki layanan (Level ' + targetLvl + ') berhasil disimpan.', 'ok');
+          loadAdminTab();
+        }).catch(function (err) { toast(err.message, 'err'); });
+    };
+  }
+
   function hitungSubStats(nodes, lvl) {
     var curLvl = lvl || 1;
     var total = 0, maxDepth = 0;
@@ -1803,6 +1987,42 @@
       STATE._expandedSubLyn = STATE._expandedSubLyn || {};
       STATE._expandedSubLyn[tp.dataset.toggleSubprev] = !STATE._expandedSubLyn[tp.dataset.toggleSubprev];
       loadAdminTab();
+      return;
+    }
+    var thr = e.target.closest('[data-toggle-hierroot]');
+    if (thr) {
+      STATE._collapsedRootLyn = STATE._collapsedRootLyn || {};
+      STATE._collapsedRootLyn[thr.dataset.toggleHierroot] = !STATE._collapsedRootLyn[thr.dataset.toggleHierroot];
+      loadAdminTab();
+      return;
+    }
+    var asn = e.target.closest('[data-add-subnode]');
+    if (asn) {
+      var pArr = asn.dataset.subPath ? asn.dataset.subPath.split('.').map(Number) : [];
+      openHierNodeModal({ mode: 'add-sub', rootId: asn.dataset.addSubnode, parentPath: pArr, nextLevel: Number(asn.dataset.nextLvl || 2) });
+      return;
+    }
+    var esn = e.target.closest('[data-edit-subnode]');
+    if (esn) {
+      var eRoot = (STATE._adminLayananRows || []).find(function (x) { return x.id_layanan === esn.dataset.editSubnode; });
+      if (!esn.dataset.subPath) openLayananModal(eRoot || null);
+      else openHierNodeModal({ mode: 'edit-sub', rootId: esn.dataset.editSubnode, path: esn.dataset.subPath.split('.').map(Number) });
+      return;
+    }
+    var thChk = e.target.closest('[data-toggle-hier]');
+    if (thChk) {
+      var tRoot = (STATE._adminLayananRows || []).find(function (x) { return x.id_layanan === thChk.dataset.toggleHier; });
+      if (!tRoot) return;
+      var payload;
+      if (!thChk.dataset.subPath) {
+        payload = Object.assign({}, tRoot, { status_aktif: thChk.checked ? 'AKTIF' : 'NONAKTIF' });
+      } else {
+        var clSub = JSON.parse(JSON.stringify(tRoot.sub_layanan || []));
+        var refT = getNodeAtPath(clSub, thChk.dataset.subPath.split('.').map(Number));
+        if (refT && refT.node) refT.node.status_aktif = thChk.checked ? 'AKTIF' : 'NONAKTIF';
+        payload = Object.assign({}, tRoot, { sub_layanan: clSub });
+      }
+      api('layanan.simpan', payload).then(function () { toast('Status layanan diperbarui.', 'ok'); loadAdminTab(); }).catch(function (err) { toast(err.message, 'err'); });
       return;
     }
     var pkPjb = e.target.closest('[data-pick-pjb]');

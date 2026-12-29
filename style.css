@@ -704,3 +704,76 @@ tbody tr:last-child td { border-bottom: none; }
   .sub-node.lvl-4 { margin-left: 32px; }
   .sub-node-row { grid-template-columns: 1fr 1fr; }
 }
+
+/* ─── Master Pelayanan: Hierarchical Table (Referensi L1–L4) ───────────── */
+.hier-table-wrap {
+  background: #fff; border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: var(--shadow-sm); overflow: hidden;
+}
+.hier-scroll { overflow-x: auto; }
+.hier-table { width: 100%; border-collapse: collapse; min-width: 820px; }
+.hier-table thead th {
+  background: var(--bg); border-bottom: 1px solid var(--border);
+  padding: 11px 12px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+  text-transform: uppercase; color: var(--text-2); text-align: left; white-space: nowrap;
+}
+.hier-table thead th.col-aksi { text-align: right; }
+.hier-table tbody td {
+  padding: 10px 12px; border-bottom: 1px solid var(--border);
+  font-size: 13px; color: var(--text); vertical-align: middle;
+}
+.hier-table tbody tr:last-child td { border-bottom: none; }
+.hier-table tbody tr:hover td { background: #F8FAFC; }
+.hier-row-child td { background: rgba(248, 250, 252, 0.72); }
+.hier-cell { display: flex; align-items: center; gap: 6px; min-width: 240px; }
+.hier-cell.lvl-2 { padding-left: 22px; }
+.hier-cell.lvl-3 { padding-left: 42px; }
+.hier-cell.lvl-4 { padding-left: 62px; }
+.hier-toggle {
+  width: 22px; height: 22px; border: none; background: transparent; color: var(--text-2);
+  border-radius: 6px; display: inline-grid; place-items: center; cursor: pointer; flex-shrink: 0; font-size: 13px;
+}
+.hier-toggle:hover { background: var(--primary-soft); color: var(--primary); }
+.hier-toggle-spacer { width: 22px; flex-shrink: 0; display: inline-block; }
+.hier-arrow { color: var(--text-2); font-size: 13px; flex-shrink: 0; line-height: 1; }
+.hier-arrow.l4 { color: var(--accent-hover); font-weight: 700; }
+.hier-code { font-family: var(--font-mono); font-size: 11.5px; font-weight: 700; color: var(--primary); white-space: nowrap; flex-shrink: 0; }
+.hier-name { color: var(--text); line-height: 1.35; }
+.hier-name.l1 { font-weight: 700; }
+.hier-name.l2 { font-weight: 600; }
+.lvl-pill {
+  display: inline-block; padding: 3px 9px; border-radius: 999px;
+  font-family: var(--font-mono); font-size: 11px; font-weight: 700; white-space: nowrap;
+}
+.lvl-pill.lvl-1 { background: rgba(27, 67, 50, 0.10); color: var(--primary); }
+.lvl-pill.lvl-2 { background: #DBEAFE; color: #1D4ED8; }
+.lvl-pill.lvl-3 { background: #FEF9C3; color: #854D0E; }
+.lvl-pill.lvl-4 { background: #DCFCE7; color: #166534; }
+.cat-pill {
+  display: inline-block; padding: 3px 10px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 600; white-space: nowrap;
+}
+.cat-pill.green { background: var(--primary-soft); color: var(--primary-soft-text); }
+.cat-pill.muted { background: #F1F5F9; color: #475569; }
+.asset-pills { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+.asset-pill {
+  display: inline-block; padding: 2px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; white-space: nowrap;
+}
+.asset-pill.ok { background: #DCFCE7; color: #166534; }
+.asset-pill.de { background: #DBEAFE; color: #1D4ED8; }
+.asset-pill.off { background: #F1F5F9; color: #64748B; }
+.hier-chk { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; vertical-align: middle; }
+.hier-actions { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; white-space: nowrap; }
+.act-pill {
+  padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+  cursor: pointer; white-space: nowrap; transition: background 0.15s ease;
+}
+.act-pill.sub { border: 1px solid rgba(27, 67, 50, 0.35); background: #fff; color: var(--primary); }
+.act-pill.sub:hover { background: var(--primary-soft); }
+.act-pill.edit { border: 1px solid var(--border); background: #fff; color: var(--primary); }
+.act-pill.edit:hover { background: var(--primary-soft); border-color: rgba(27, 67, 50, 0.35); }
+.hier-foot {
+  padding: 11px 16px; background: var(--bg); border-top: 1px solid var(--border);
+  font-size: 12px; color: var(--text-2);
+}
