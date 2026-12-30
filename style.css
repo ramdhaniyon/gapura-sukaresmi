@@ -775,6 +775,32 @@ button.asset-pill:active { transform: scale(0.96); }
 .asset-check-card:hover { border-color: rgba(27, 67, 50, 0.35); background: #fff; }
 .asset-check-card input { width: 15px; height: 15px; accent-color: var(--primary); cursor: pointer; }
 @media (max-width: 520px) { .asset-grid-2x2 { grid-template-columns: 1fr; } }
+
+/* ─── Pengaturan Roadmap Portal Warga ───────────────────────────────────── */
+.act-pill.rm { border: 1px solid #C7D2FE; background: #EEF2FF; color: #3730A3; }
+.act-pill.rm:hover { background: #E0E7FF; }
+.rm-editor-list { display: flex; flex-direction: column; gap: 10px; max-height: 50vh; overflow-y: auto; padding-right: 4px; }
+.rm-editor-item {
+  border: 1px solid var(--border); border-left: 3px solid var(--primary);
+  border-radius: 10px; background: var(--bg); padding: 12px; display: flex; flex-direction: column; gap: 8px;
+}
+.rm-editor-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.rm-num {
+  width: 24px; height: 24px; border-radius: 999px; background: var(--primary); color: #fff;
+  display: inline-grid; place-items: center; font-size: 12px; font-weight: 700; font-family: var(--font-mono);
+}
+.rm-grid-3 { display: grid; grid-template-columns: 1.4fr 0.8fr 0.9fr; gap: 8px; }
+.sub-picker-box {
+  background: var(--primary-soft); border: 1px solid #C6EBD3; border-radius: 12px;
+  padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;
+}
+.sub-picker-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.sub-pick-pill {
+  padding: 5px 12px; border-radius: 999px; border: 1px solid #B7E4C7; background: #fff;
+  color: var(--primary); font-size: 12.5px; font-weight: 600; cursor: pointer;
+}
+.sub-pick-pill.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+@media (max-width: 680px) { .rm-grid-3 { grid-template-columns: 1fr; } }
 .hier-chk { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; vertical-align: middle; }
 .hier-actions { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; white-space: nowrap; }
 .act-pill {

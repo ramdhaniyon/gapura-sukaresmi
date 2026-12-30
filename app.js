@@ -544,18 +544,40 @@
     var list = (STATE.katalog && STATE.katalog.layanan) || [];
     var l = list.find(function (x) { return x.id_layanan === id; }) || list[0];
     if (!l) return pubNavbar() + '<div class="container section"><div class="card empty-state">Layanan tidak ditemukan.</div></div>' + pubFooter();
+    var subChoices = [];
+    (function collectSubs(nodes, prefix) {
+      (nodes || []).forEach(function (n, idx) {
+        if (n.status_aktif === 'NONAKTIF') return;
+        var label = prefix ? (prefix + ' › ' + n.nama) : n.nama;
+        subChoices.push({ key: (n.id || label), label: label, node: n });
+        if (Array.isArray(n.sub_layanan) && n.sub_layanan.length) collectSubs(n.sub_layanan, label);
+      });
+    })(l.sub_layanan || [], '');
+    var selSub = subChoices.find(function (s) { return s.key === STATE._detailSubKey; }) || null;
+    var activeObj = selSub ? selSub.node : l;
+    var af = getAssetFlags(activeObj);
+    var activeVideo = activeObj.link_video_edukasi || l.link_video_edukasi || '';
+    var activeRoadmap = (Array.isArray(activeObj.roadmap) && activeObj.roadmap.length) ? activeObj.roadmap : (l.roadmap || []);
+    var activeSla = activeObj.estimasi_sla_jam || l.estimasi_sla_jam;
+    var activeKode = activeObj.kode || l.kode_layanan;
+
     return pubNavbar() +
       '<section class="section"><div class="container">' +
-      '<div style="margin-bottom:16px"><button class="btn btn-sm btn-outline" data-nav="home">' + ic('arrowLeft', 'ic-sm') + ' Kembali ke 12 Layanan</button></div>' +
+      '<div style="margin-bottom:16px"><button class="btn btn-sm btn-outline" data-nav="home">' + ic('arrowLeft', 'ic-sm') + ' Kembali ke Layanan</button></div>' +
       '<div class="detail-grid">' +
       '<div style="display:flex;flex-direction:column;gap:18px">' +
-      '<div class="card"><span class="badge b-primary" style="margin-bottom:8px">' + esc(l.kategori) + '</span> <span class="badge b-ok">Aktif</span> <span class="badge b-gold">SLA ' + esc(l.estimasi_sla_jam) + ' Jam</span>' +
-      '<h1 style="font-size:28px;margin:8px 0 6px">' + esc(l.nama_layanan) + '</h1><p style="color:var(--text-2)">' + esc(l.deskripsi_singkat) + '</p></div>' +
-      '<div class="card"><h3 style="margin-bottom:12px;display:flex;align-items:center;gap:8px">' + ic('video', 'ic-sm') + ' Video Pembelajaran Alur</h3>' +
-      (l.link_video_edukasi ? '<div class="video-box"><iframe src="' + esc(l.link_video_edukasi) + '" allowfullscreen title="Video Panduan"></iframe></div>' :
-      '<div class="video-box"><div>' + ic('play', 'ic-lg') + '<p style="margin-top:8px;font-size:13.5px;opacity:.9">Video pembelajaran sedang disiapkan oleh Tim Kecamatan Sukaresmi.</p></div></div>') + '</div>' +
-      '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px;flex-wrap:wrap"><h3 style="display:flex;align-items:center;gap:8px">' + ic('fileText', 'ic-sm') + ' Preview PDF Panduan Resmi</h3><button class="btn btn-sm btn-outline" onclick="window.print()">Buka Layar Penuh</button></div>' +
-      '<div class="pdf-preview">' + ic('fileText', 'ic-lg') + '<strong>Panduan_Resmi_' + esc(l.kode_layanan) + '.pdf</strong><small style="color:var(--text-2)">Preview otomatis terhubung ke file Drive ID panduan yang diunggah Admin.</small></div></div>' +
+      '<div class="card"><span class="badge b-primary" style="margin-bottom:8px">' + esc(l.kategori) + '</span> <span class="badge b-ok">Aktif</span> <span class="badge b-gold">SLA ' + esc(activeSla) + ' Jam</span>' +
+      '<h1 style="font-size:28px;margin:8px 0 6px">' + esc(l.nama_layanan) + (selSub ? ' — ' + esc(selSub.node.nama) : '') + '</h1><p style="color:var(--text-2)">' + esc(l.deskripsi_singkat) + '</p>' +
+      (subChoices.length ? '<div class="sub-picker-box" style="margin-top:14px"><strong style="font-size:12.5px;color:var(--primary)">Pilih Sub-Pelayanan:</strong><div class="sub-picker-pills">' +
+        '<button type="button" class="sub-pick-pill ' + (!selSub ? 'active' : '') + '" data-pick-detail-sub="">Umum / Utama</button>' +
+        subChoices.map(function (sc) {
+          return '<button type="button" class="sub-pick-pill ' + (STATE._detailSubKey === sc.key ? 'active' : '') + '" data-pick-detail-sub="' + esc(sc.key) + '">' + esc(sc.label) + '</button>';
+        }).join('') + '</div></div>' : '') + '</div>' +
+      (af.video ? '<div class="card"><h3 style="margin-bottom:12px;display:flex;align-items:center;gap:8px">' + ic('video', 'ic-sm') + ' Video Pembelajaran Alur</h3>' +
+      (activeVideo ? '<div class="video-box"><iframe src="' + esc(activeVideo) + '" allowfullscreen title="Video Panduan"></iframe></div>' :
+      '<div class="video-box"><div>' + ic('play', 'ic-lg') + '<p style="margin-top:8px;font-size:13.5px;opacity:.9">Video pembelajaran sedang disiapkan oleh Tim Kecamatan Sukaresmi.</p></div></div>') + '</div>' : '') +
+      (af.pdf ? '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px;flex-wrap:wrap"><h3 style="display:flex;align-items:center;gap:8px">' + ic('fileText', 'ic-sm') + ' Preview PDF Panduan Resmi</h3><button class="btn btn-sm btn-outline" onclick="window.print()">Buka Layar Penuh</button></div>' +
+      '<div class="pdf-preview">' + ic('fileText', 'ic-lg') + '<strong>Panduan_Resmi_' + esc(activeKode) + '.pdf</strong><small style="color:var(--text-2)">Preview otomatis terhubung ke file Drive ID panduan yang diunggah Admin.</small></div></div>' : '') +
       '<div class="card"><h3 style="margin-bottom:12px;display:flex;align-items:center;gap:8px">' + ic('listChecks', 'ic-sm') + ' Checklist Persyaratan</h3>' +
       '<div style="display:flex;flex-direction:column;gap:10px">' +
       (l.persyaratan || []).map(function (sy, idx) {
@@ -563,19 +585,19 @@
           '<span style="font-size:13.5px;font-weight:500"><b>' + (idx + 1) + '.</b> ' + esc(sy.nama) + '</span>' +
           '<span class="badge ' + (sy.wajib ? 'b-err' : 'b-muted') + '">' + (sy.wajib ? 'Wajib' : 'Opsional') + '</span></div>';
       }).join('') + '</div></div>' +
-      '<div class="card"><h3 style="margin-bottom:14px;display:flex;align-items:center;gap:8px">' + ic('route', 'ic-sm') + ' Roadmap Alur Layanan (6 Tahap)</h3>' +
-      '<div class="timeline">' + (l.roadmap || []).map(function (rm) {
-        return '<div class="tl-item"><div class="tl-dot" style="background:var(--primary);color:#fff">' + rm.urutan + '</div>' +
-          '<div class="tl-content"><div class="tl-head"><strong>' + esc(rm.judul_tahap) + '</strong><span>' + esc(rm.estimasi_durasi) + ' · ' + esc(rm.penanggung_jawab) + '</span></div>' +
-          '<div class="tl-note">' + esc(rm.deskripsi_tahap) + '</div></div></div>';
-      }).join('') + '</div></div></div>' +
+      (af.roadmap && activeRoadmap.length ? '<div class="card"><h3 style="margin-bottom:14px;display:flex;align-items:center;gap:8px">' + ic('route', 'ic-sm') + ' Roadmap Alur Layanan (' + activeRoadmap.length + ' Tahap)</h3>' +
+      '<div class="timeline">' + activeRoadmap.map(function (rm, rIdx) {
+        return '<div class="tl-item"><div class="tl-dot" style="background:var(--primary);color:#fff">' + esc(rm.urutan || (rIdx + 1)) + '</div>' +
+          '<div class="tl-content"><div class="tl-head"><strong>' + esc(rm.judul_tahap) + '</strong><span>' + esc(rm.estimasi_durasi || '-') + ' · ' + esc(rm.penanggung_jawab || '-') + '</span></div>' +
+          '<div class="tl-note">' + esc(rm.deskripsi_tahap || '') + '</div></div></div>';
+      }).join('') + '</div></div>' : '') + '</div>' +
       '<aside class="sticky-box"><div class="card card-hl">' +
       '<span class="badge b-gold" style="margin-bottom:10px">Template DE: ' + (l.ada_template_de ? 'Aktif' : 'Belum') + '</span>' +
       '<h3 style="font-size:18px;margin-bottom:6px">Siap Mengajukan?</h3>' +
       '<p style="font-size:13px;color:var(--text-2);margin-bottom:16px">Setelah berkas di-Approve loket, surat dibuat otomatis oleh <b>gas-doc-engine</b> dan ditandatangani pejabat ber-PIN 6 digit.</p>' +
       '<div style="display:flex;flex-direction:column;gap:10px">' +
       '<button class="btn btn-accent btn-lg" style="width:100%" data-nav="ajukan" data-param="' + esc(l.id_layanan) + '">Ajukan Layanan Ini ' + ic('arrowRight', 'ic-sm') + '</button>' +
-      '<button class="btn btn-outline" style="width:100%" id="btnUnduhForm">' + ic('download', 'ic-sm') + ' Unduh Formulir Persyaratan (.PDF)</button></div>' +
+      (af.form ? '<button class="btn btn-outline" style="width:100%" id="btnUnduhForm">' + ic('download', 'ic-sm') + ' Unduh Formulir Persyaratan (.PDF)</button>' : '') + '</div>' +
       '<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);font-size:12px;color:var(--text-2);display:flex;flex-direction:column;gap:6px">' +
       '<span>' + ic('message', 'ic-sm') + ' Update status otomatis ke WhatsApp</span>' +
       '<span>' + ic('mail', 'ic-sm') + ' Tautan unduh hasil dikirim ke Email</span></div></div></aside>' +
@@ -1208,6 +1230,8 @@
             var addSubBtn = it.level < 4
               ? '<button type="button" class="act-pill sub" data-add-subnode="' + esc(it.rootId) + '" data-sub-path="' + esc(pStr) + '" data-next-lvl="' + (it.level + 1) + '">+ Sub</button>'
               : '';
+            var rmCount = Array.isArray(it.raw.roadmap) ? it.raw.roadmap.length : 0;
+            var rmBtn = '<button type="button" class="act-pill rm" data-roadmap-node="' + esc(it.rootId) + '" data-sub-path="' + esc(pStr) + '" title="Atur tahapan Roadmap Portal Warga">Roadmap' + (rmCount ? ' (' + rmCount + ')' : '') + '</button>';
             var editBtn = '<button type="button" class="act-pill edit" data-edit-subnode="' + esc(it.rootId) + '" data-sub-path="' + esc(pStr) + '">Edit</button>';
             return '<tr class="' + (isChild ? 'hier-row-child' : '') + '">' +
               '<td class="mono" style="color:var(--text-2);font-size:12px;white-space:nowrap">' + esc(it.urutan) + '</td>' +
@@ -1217,7 +1241,7 @@
               '<td class="mono" style="white-space:nowrap">' + esc(it.sla) + ' Jam</td>' +
               '<td><div class="asset-pills">' + assets.join('') + '</div></td>' +
               '<td><input type="checkbox" class="hier-chk" ' + (it.aktif ? 'checked' : '') + ' data-toggle-hier="' + esc(it.rootId) + '" data-sub-path="' + esc(pStr) + '" aria-label="Aktifkan ' + esc(it.nama) + '"></td>' +
-              '<td style="text-align:right"><div class="hier-actions">' + addSubBtn + editBtn + '</div></td></tr>';
+              '<td style="text-align:right"><div class="hier-actions">' + addSubBtn + rmBtn + editBtn + '</div></td></tr>';
           }).join('') : '<tr><td colspan="8" style="text-align:center;color:var(--text-2);padding:28px">Tidak ada layanan yang cocok dengan pencarian.</td></tr>') +
           '</tbody></table></div>' +
           '<div class="hier-foot">Menampilkan <b>' + rows.length + '</b> layanan utama &amp; <b>' + totalSub + '</b> sub-pelayanan (maks. 4 level: <code class="mono" style="color:var(--primary)">L1 → L2 → L3 → L4</code>), masing-masing tertaut ke <code class="mono" style="color:var(--primary)">de_template_id</code>.</div></div>';
@@ -1564,12 +1588,15 @@
       '<div class="form-group"><label>Template DE (<code class="mono">de_template_id</code>)</label><input class="input mono" name="de_template_id" value="' + esc(curNode.de_template_id || '') + '" placeholder="Opsional"></div>' +
       '<div class="form-group"><label>Status</label><select class="select" name="status_aktif"><option value="AKTIF"' + (curNode.status_aktif !== 'NONAKTIF' ? ' selected' : '') + '>AKTIF</option><option value="NONAKTIF"' + (curNode.status_aktif === 'NONAKTIF' ? ' selected' : '') + '>NONAKTIF</option></select></div></div>' +
       renderAssetConfigHtml(getAssetFlags(curNode)) +
+      (!isAdd ? '<div style="background:#EEF2FF;border:1px solid #C7D2FE;border-radius:10px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;margin:4px 0 8px"><div style="font-size:12.5px"><b>Roadmap Portal Warga</b><div style="color:var(--text-2);font-size:11.5px">' + ((curNode.roadmap && curNode.roadmap.length) ? curNode.roadmap.length + ' tahap khusus' : 'Mengikuti roadmap layanan induk') + '</div></div><button type="button" class="btn btn-sm btn-outline" id="btnOpenRmSub">Atur Roadmap</button></div>' : '') +
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px">' +
       (!isAdd ? '<button type="button" class="btn btn-sm btn-outline" style="color:var(--danger-text);border-color:#FECACA" id="btnDelHierSub">Hapus Sub</button>' : '<span></span>') +
       '<div style="display:flex;gap:8px"><button type="button" class="btn btn-outline" id="btnCancelHier">Batal</button><button type="submit" class="btn btn-primary">Simpan Perubahan</button></div></div></form></div>';
 
     $('btnCloseModal').onclick = $('btnCancelHier').onclick = closeModal;
     $('modalBg').onclick = function (e) { if (e.target.id === 'modalBg') closeModal(); };
+    var rmSubBtn = $('btnOpenRmSub');
+    if (rmSubBtn) rmSubBtn.onclick = function () { openRoadmapModal({ rootId: root.id_layanan, path: editPath }); };
     var delBtn = $('btnDelHierSub');
     if (delBtn) delBtn.onclick = function () {
       var cloned = JSON.parse(JSON.stringify(root.sub_layanan || []));
@@ -1600,6 +1627,7 @@
         de_template_id: fd.get('de_template_id').trim(),
         status_aktif: fd.get('status_aktif'),
         aset_aktif: newAssets,
+        roadmap: isAdd ? [] : (curNode.roadmap || []),
         sub_layanan: isAdd ? [] : (curNode.sub_layanan || [])
       };
       if (isAdd) {
@@ -1829,12 +1857,15 @@
       '<div class="form-grid"><div class="form-group"><label>Template Surat DE (<code class="mono">de_template_id</code>)</label><input class="input mono" name="de_template_id" value="' + esc(l.de_template_id || '') + '" placeholder="TPL-SKTM"></div>' +
       '<div class="form-group"><label>Status</label><select class="select" name="status_aktif"><option value="AKTIF"' + (l.status_aktif !== 'NONAKTIF' ? ' selected' : '') + '>AKTIF</option><option value="NONAKTIF"' + (l.status_aktif === 'NONAKTIF' ? ' selected' : '') + '>NONAKTIF</option></select></div></div>' +
       renderAssetConfigHtml(getAssetFlags(l)) +
+      (!isNew ? '<div style="background:#EEF2FF;border:1px solid #C7D2FE;border-radius:10px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;margin:4px 0 8px"><div style="font-size:12.5px"><b>Roadmap Portal Warga</b><div style="color:var(--text-2);font-size:11.5px">Saat ini: ' + ((l.roadmap || []).length) + ' tahap alur layanan</div></div><button type="button" class="btn btn-sm btn-outline" id="btnOpenRmL1">Atur Roadmap</button></div>' : '') +
       (!isNew ? '<div style="background:var(--primary-soft);border:1px solid #C6EBD3;border-radius:10px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;margin:4px 0 8px"><div style="font-size:12.5px"><b>Sub Pelayanan (Maks. 4 Tingkat)</b><div style="color:var(--text-2);font-size:11.5px">Saat ini: ' + subStats.total + ' sub (kedalaman ' + subStats.depth + '/4)</div></div><button type="button" class="btn btn-sm btn-primary" id="btnOpenSubFromEdit">Atur Sub</button></div>' : '') +
       '<div style="display:flex;justify-content:flex-end;gap:10px;margin-top:8px"><button type="button" class="btn btn-outline" id="btnCancelLyn">Batal</button><button type="submit" class="btn btn-primary">Simpan Pelayanan</button></div></form></div>';
     $('btnCloseModal').onclick = $('btnCancelLyn').onclick = closeModal;
     $('modalBg').onclick = function (e) { if (e.target.id === 'modalBg') closeModal(); };
     var btnSubEdit = $('btnOpenSubFromEdit');
     if (btnSubEdit) btnSubEdit.onclick = function () { openSubLayananModal(l); };
+    var btnRmL1 = $('btnOpenRmL1');
+    if (btnRmL1) btnRmL1.onclick = function () { openRoadmapModal({ rootId: l.id_layanan, path: [] }); };
     $('formEditLyn').onsubmit = function (e) {
       e.preventDefault(); var fd = new FormData(e.target);
       api('layanan.simpan', {
@@ -1855,9 +1886,139 @@
           form: !!fd.get('aset_form'),
           roadmap: !!fd.get('aset_roadmap')
         },
+        roadmap: Array.isArray(l.roadmap) ? l.roadmap : [],
         sub_layanan: existingSub
       }).then(function () { closeModal(); toast(isNew ? 'Pelayanan baru berhasil ditambahkan.' : 'Perubahan pelayanan disimpan.', 'ok'); loadAdminTab(); }).catch(function (err) { toast(err.message, 'err'); });
     };
+  }
+
+  function openRoadmapModal(opts) {
+    var rows = STATE._adminLayananRows || [];
+    var root = rows.find(function (x) { return x.id_layanan === opts.rootId; });
+    if (!root) return;
+    var pathArr = opts.path || [];
+    var isSub = pathArr.length > 0;
+    var targetObj = isSub ? (getNodeAtPath(root.sub_layanan || [], pathArr) || {}).node : root;
+    if (!targetObj) return;
+    var targetName = isSub ? (targetObj.nama + ' (' + root.nama_layanan + ')') : root.nama_layanan;
+    var af = getAssetFlags(targetObj);
+    var showInPortal = !!af.roadmap;
+    var steps = JSON.parse(JSON.stringify(Array.isArray(targetObj.roadmap) ? targetObj.roadmap : []));
+
+    var stdSteps = [
+      { urutan: 1, judul_tahap: 'Unduh Form & Siapkan Berkas', estimasi_durasi: '10 Menit', penanggung_jawab: 'Warga', deskripsi_tahap: 'Pelajari video edukasi, panduan PDF, lalu unduh formulir.' },
+      { urutan: 2, judul_tahap: 'Ajukan Permohonan Online', estimasi_durasi: '5 Menit', penanggung_jawab: 'Warga', deskripsi_tahap: 'Isi identitas, nomor WA/Email aktif, dan unggah berkas.' },
+      { urutan: 3, judul_tahap: 'Verifikasi & Approve Loket', estimasi_durasi: '2–4 Jam', penanggung_jawab: 'Petugas Loket', deskripsi_tahap: 'Petugas loket memeriksa kelengkapan dan menyetujui layanan.' },
+      { urutan: 4, judul_tahap: 'Pembuatan Surat Otomatis', estimasi_durasi: '15 Menit', penanggung_jawab: 'Operator DE', deskripsi_tahap: 'Mesin gas-doc-engine mengisi template dari database pemohon.' },
+      { urutan: 5, judul_tahap: 'TTD Penanggung Jawab / Pejabat', estimasi_durasi: '2–6 Jam', penanggung_jawab: 'Pejabat TTE', deskripsi_tahap: 'Tanda tangan elektronik (Google + PIN 6 digit) & QR eTTD.' },
+      { urutan: 6, judul_tahap: 'Unduh Hasil Ber-QR & Cek Hash', estimasi_durasi: 'Instan', penanggung_jawab: 'Warga', deskripsi_tahap: 'Notifikasi WA/Email terkirim; unduh PDF sah & cek keaslian.' }
+    ];
+
+    function paintRm() {
+      $('modalRoot').innerHTML = '<div class="overlay" id="modalBg"><div class="modal" style="max-width:780px">' +
+        '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px">' +
+        '<div><h3>Pengaturan Roadmap Portal Warga</h3>' +
+        '<div style="font-size:12.5px;color:var(--text-2);margin-top:3px">' + esc(targetName) + ' • <b>' + steps.length + ' Tahap</b></div></div>' +
+        '<button type="button" class="btn btn-sm btn-ghost" id="btnCloseModal">' + ic('x') + '</button></div>' +
+
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:var(--primary-soft);border:1px solid #C6EBD3;border-radius:10px;padding:10px 12px;margin-bottom:12px">' +
+        '<label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer"><input type="checkbox" id="chkShowRmPortal" ' + (showInPortal ? 'checked' : '') + ' style="width:16px;height:16px;accent-color:var(--primary)"> Tampilkan Roadmap ini di Portal Warga</label>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+        '<button type="button" class="btn btn-sm btn-outline" id="btnFillStdRm">Isi 6 Tahap Standar</button>' +
+        '<button type="button" class="btn btn-sm btn-primary btn-sq" id="btnAddRmStep">' + ic('plus', 'ic-sm') + ' Tambah Tahap</button></div></div>' +
+
+        '<div class="rm-editor-list" id="rmEditorList">' +
+        (steps.length ? steps.map(function (st, idx) {
+          return '<div class="rm-editor-item">' +
+            '<div class="rm-editor-top">' +
+            '<div style="display:flex;align-items:center;gap:8px"><span class="rm-num">' + (idx + 1) + '</span><strong style="font-size:13px">Tahap ' + (idx + 1) + '</strong></div>' +
+            '<div style="display:flex;gap:4px">' +
+            '<button type="button" class="btn btn-sm btn-outline" data-rm-up="' + idx + '"' + (idx === 0 ? ' disabled' : '') + '>↑</button>' +
+            '<button type="button" class="btn btn-sm btn-outline" data-rm-dn="' + idx + '"' + (idx === steps.length - 1 ? ' disabled' : '') + '>↓</button>' +
+            '<button type="button" class="btn btn-sm btn-outline" style="color:var(--danger-text);border-color:#FECACA" data-rm-del="' + idx + '">Hapus</button></div></div>' +
+            '<div class="rm-grid-3">' +
+            '<input class="input" data-rm-f="judul_tahap" data-rm-i="' + idx + '" value="' + esc(st.judul_tahap || '') + '" placeholder="Judul Tahap (mis. Verifikasi Loket)">' +
+            '<input class="input" data-rm-f="estimasi_durasi" data-rm-i="' + idx + '" value="' + esc(st.estimasi_durasi || '') + '" placeholder="Durasi (mis. 2–4 Jam)">' +
+            '<input class="input" data-rm-f="penanggung_jawab" data-rm-i="' + idx + '" value="' + esc(st.penanggung_jawab || '') + '" placeholder="Penanggung Jawab">' +
+            '</div>' +
+            '<input class="input" data-rm-f="deskripsi_tahap" data-rm-i="' + idx + '" value="' + esc(st.deskripsi_tahap || '') + '" placeholder="Deskripsi singkat yang tampil ke warga di Portal Warga">' +
+            '</div>';
+        }).join('') : '<div class="empty-state" style="padding:26px"><h4>Belum ada tahapan Roadmap</h4><p>Klik <b>Tambah Tahap</b> atau <b>Isi 6 Tahap Standar</b> untuk menyusun alur yang tampil di Portal Warga.</p></div>') +
+        '</div>' +
+
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border);flex-wrap:wrap">' +
+        '<span style="font-size:11.5px;color:var(--text-2)">Perubahan langsung muncul pada kartu <b>Roadmap Alur Layanan</b> di Portal Warga.</span>' +
+        '<div style="display:flex;gap:8px"><button type="button" class="btn btn-outline" id="btnCancelRm">Batal</button>' +
+        '<button type="button" class="btn btn-primary" id="btnSaveRm">Simpan Roadmap</button></div></div></div></div>';
+
+      $('btnCloseModal').onclick = $('btnCancelRm').onclick = closeModal;
+      $('modalBg').onclick = function (e) { if (e.target.id === 'modalBg') closeModal(); };
+      $('chkShowRmPortal').onchange = function () { showInPortal = this.checked; };
+      $('btnAddRmStep').onclick = function () {
+        steps.push({ urutan: steps.length + 1, judul_tahap: '', estimasi_durasi: '1 Jam', penanggung_jawab: 'Petugas Loket', deskripsi_tahap: '' });
+        paintRm();
+      };
+      $('btnFillStdRm').onclick = function () {
+        steps = JSON.parse(JSON.stringify(stdSteps));
+        paintRm();
+      };
+      var listBox = $('rmEditorList');
+      listBox.oninput = function (e) {
+        var el = e.target;
+        var f = el.dataset.rmF, i = el.dataset.rmI;
+        if (!f || i === undefined) return;
+        steps[Number(i)][f] = el.value;
+      };
+      listBox.onclick = function (e) {
+        var del = e.target.closest('[data-rm-del]');
+        if (del) { steps.splice(Number(del.dataset.rmDel), 1); paintRm(); return; }
+        var up = e.target.closest('[data-rm-up]');
+        if (up) {
+          var iu = Number(up.dataset.rmUp);
+          if (iu > 0) { var tu = steps[iu - 1]; steps[iu - 1] = steps[iu]; steps[iu] = tu; paintRm(); }
+          return;
+        }
+        var dn = e.target.closest('[data-rm-dn]');
+        if (dn) {
+          var idn = Number(dn.dataset.rmDn);
+          if (idn < steps.length - 1) { var tdn = steps[idn + 1]; steps[idn + 1] = steps[idn]; steps[idn] = tdn; paintRm(); }
+          return;
+        }
+      };
+      $('btnSaveRm').onclick = function () {
+        var cleaned = steps
+          .filter(function (s) { return String(s.judul_tahap || '').trim() !== ''; })
+          .map(function (s, idx) {
+            return {
+              urutan: idx + 1,
+              judul_tahap: s.judul_tahap.trim(),
+              estimasi_durasi: String(s.estimasi_durasi || '').trim() || '-',
+              penanggung_jawab: String(s.penanggung_jawab || '').trim() || '-',
+              deskripsi_tahap: String(s.deskripsi_tahap || '').trim()
+            };
+          });
+        var nextAf = Object.assign({}, af, { roadmap: showInPortal });
+        var payload;
+        if (!isSub) {
+          payload = Object.assign({}, root, { roadmap: cleaned, aset_aktif: nextAf });
+        } else {
+          var clSub = JSON.parse(JSON.stringify(root.sub_layanan || []));
+          var refR = getNodeAtPath(clSub, pathArr);
+          if (refR && refR.node) {
+            refR.node.roadmap = cleaned;
+            refR.node.aset_aktif = nextAf;
+          }
+          payload = Object.assign({}, root, { sub_layanan: clSub });
+        }
+        api('layanan.simpan', payload).then(function () {
+          closeModal();
+          toast('Roadmap Portal Warga (' + cleaned.length + ' tahap) berhasil disimpan.', 'ok');
+          loadAdminTab();
+        }).catch(function (err) { toast(err.message, 'err'); });
+      };
+    }
+
+    paintRm();
   }
 
   function openAddUserModal() {
@@ -1984,6 +2145,8 @@
     }
     var catEl = e.target.closest('[data-cat]');
     if (catEl) { STATE.katFilter = catEl.dataset.cat; render(); return; }
+    var pds = e.target.closest('[data-pick-detail-sub]');
+    if (pds) { STATE._detailSubKey = pds.dataset.pickDetailSub || ''; render(); return; }
     var qt = e.target.closest('[data-quick-tiket]');
     if (qt) { $('inputTiketLacak').value = qt.dataset.quickTiket; runLacak(qt.dataset.quickTiket); return; }
     var dl = e.target.closest('[data-dl-fmt]');
@@ -2057,6 +2220,12 @@
       var eRoot = (STATE._adminLayananRows || []).find(function (x) { return x.id_layanan === esn.dataset.editSubnode; });
       if (!esn.dataset.subPath) openLayananModal(eRoot || null);
       else openHierNodeModal({ mode: 'edit-sub', rootId: esn.dataset.editSubnode, path: esn.dataset.subPath.split('.').map(Number) });
+      return;
+    }
+    var rmn = e.target.closest('[data-roadmap-node]');
+    if (rmn) {
+      var rPath = rmn.dataset.subPath ? rmn.dataset.subPath.split('.').map(Number) : [];
+      openRoadmapModal({ rootId: rmn.dataset.roadmapNode, path: rPath });
       return;
     }
     var thChk = e.target.closest('[data-toggle-hier]');
