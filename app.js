@@ -499,12 +499,13 @@
       cats.map(function (c) { return '<button class="pill-tab ' + (STATE.katFilter === c ? 'active' : '') + '" data-cat="' + esc(c) + '">' + esc(c) + (c === 'Semua' ? ' (' + list.length + ')' : '') + '</button>'; }).join('') +
       '</div></div>' +
       (filtered.length ? '<div class="svc-grid">' + filtered.map(function (l) {
-        return '<article class="svc-card" data-nav="detail" data-param="' + esc(l.id_layanan) + '">' +
+        var hasSub = hasActiveSubMenu(l);
+        return '<article class="svc-card" data-nav="' + (hasSub ? 'sub-menu' : 'detail') + '" data-param="' + esc(l.id_layanan) + '">' +
           '<div><div class="svc-top"><div class="ic-chip chip-green">' + ic(l.icon || 'fileText') + '</div>' +
-          '<div style="display:flex;gap:5px"><span class="badge b-ok">Aktif</span><span class="badge ' + (l.estimasi_sla_jam <= 24 ? 'b-primary' : 'b-warn') + '">SLA ' + (l.estimasi_sla_jam < 24 ? l.estimasi_sla_jam + 'j' : Math.round(l.estimasi_sla_jam / 24) + 'h') + '</span></div></div>' +
+          '<div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">' + (hasSub ? '<span class="badge b-info">Sub-Menu</span>' : '') + '<span class="badge b-ok">Aktif</span><span class="badge ' + (l.estimasi_sla_jam <= 24 ? 'b-primary' : 'b-warn') + '">SLA ' + (l.estimasi_sla_jam < 24 ? l.estimasi_sla_jam + 'j' : Math.round(l.estimasi_sla_jam / 24) + 'h') + '</span></div></div>' +
           '<h3>' + esc(l.nama_layanan) + '</h3><p>' + esc(l.deskripsi_singkat) + '</p>' +
           '<div style="font-size:11px;color:var(--text-2);margin-bottom:10px">Video • PDF • Form • Surat Otomatis</div></div>' +
-          '<div class="svc-foot"><span class="svc-cat">' + esc(l.kategori) + '</span><span class="svc-cta">Pelajari &amp; Ajukan ' + ic('arrowRight', 'ic-sm') + '</span></div></article>';
+          '<div class="svc-foot"><span class="svc-cat">' + esc(l.kategori) + '</span><span class="svc-cta">' + (hasSub ? 'Pilih Sub-Menu ' : 'Pelajari &amp; Ajukan ') + ic('arrowRight', 'ic-sm') + '</span></div></article>';
       }).join('') + '</div>' :
       '<div class="card empty-state"><div class="empty-ic">' + ic('search') + '</div><h3>Layanan tidak ditemukan</h3><p style="margin:6px 0 14px">Layanan tidak ditemukan untuk kata kunci tersebut.</p><button class="btn btn-outline" id="btnResetSvc">Reset Pencarian</button></div>') +
       '</div></section>' +
@@ -563,7 +564,9 @@
 
     return pubNavbar() +
       '<section class="section"><div class="container">' +
-      '<div style="margin-bottom:16px"><button class="btn btn-sm btn-outline" data-nav="home">' + ic('arrowLeft', 'ic-sm') + ' Kembali ke Layanan</button></div>' +
+      '<div style="margin-bottom:16px;display:flex;gap:8px;flex-wrap:wrap">' +
+      (hasActiveSubMenu(l) ? '<button class="btn btn-sm btn-outline" data-nav="sub-menu" data-param="' + esc(l.id_layanan) + '">' + ic('arrowLeft', 'ic-sm') + ' Kembali ke Sub-Menu</button>' : '') +
+      '<button class="btn btn-sm btn-outline" data-nav="home">' + ic('arrowLeft', 'ic-sm') + ' Kembali ke Layanan</button></div>' +
       '<div class="detail-grid">' +
       '<div style="display:flex;flex-direction:column;gap:18px">' +
       '<div class="card"><span class="badge b-primary" style="margin-bottom:8px">' + esc(l.kategori) + '</span> <span class="badge b-ok">Aktif</span> <span class="badge b-gold">SLA ' + esc(activeSla) + ' Jam</span>' +
@@ -604,17 +607,164 @@
       '</div></div></section>' + pubFooter();
   }
 
+  // ─── 2B. KATALOG SUB MENU PELAYANAN (HINGGA 4 LEVEL) ─────────────────────
+  function hasActiveSubMenu(l) {
+    if (!l || !Array.isArray(l.sub_layanan)) return false;
+    return l.sub_layanan.some(function (s) { return s && s.status_aktif !== 'NONAKTIF'; });
+  }
+
+  function viewSubMenu(id) {
+    var list = (STATE.katalog && STATE.katalog.layanan) || [];
+    var withSubs = list.filter(hasActiveSubMenu);
+    var l = list.find(function (x) { return x.id_layanan === id; }) || withSubs[0] || list[0];
+    if (!l) return pubNavbar() + '<div class="container section"><div class="card empty-state">Layanan tidak ditemukan.</div></div>' + pubFooter();
+    if (STATE._subMenuParentId !== l.id_layanan) {
+      STATE._subMenuParentId = l.id_layanan;
+      STATE._subMenuDrill = [];
+      STATE._subMenuSearch = '';
+    }
+    var drill = Array.isArray(STATE._subMenuDrill) ? STATE._subMenuDrill : [];
+    var q = (STATE._subMenuSearch || '').trim().toLowerCase();
+
+    function activeKids(nodes) {
+      return (nodes || []).filter(function (n) { return n && n.status_aktif !== 'NONAKTIF'; });
+    }
+    function nodeKey(n, idx) { return n.id || (n.kode || '') + '_' + idx + '_' + n.nama; }
+
+    var curNodes = activeKids(l.sub_layanan);
+    var trail = [{ id: null, title: (l.kode_layanan || l.id_layanan) + ' · ' + l.nama_layanan }];
+    var validDrill = [];
+    for (var i = 0; i < drill.length; i++) {
+      var found = null;
+      for (var j = 0; j < curNodes.length; j++) {
+        if (nodeKey(curNodes[j], j) === drill[i]) { found = curNodes[j]; break; }
+      }
+      if (!found) break;
+      var fk = activeKids(found.sub_layanan);
+      if (!fk.length) break;
+      validDrill.push(drill[i]);
+      trail.push({ id: drill[i], title: found.nama });
+      curNodes = fk;
+    }
+    STATE._subMenuDrill = validDrill;
+
+    var displayItems = [];
+    if (q) {
+      (function collectAll(nodes, lvl, pathArr) {
+        activeKids(nodes).forEach(function (n, idx) {
+          var kids = activeKids(n.sub_layanan);
+          var match = (n.nama + ' ' + (n.kode || '') + ' ' + pathArr.join(' ')).toLowerCase().indexOf(q) >= 0;
+          if (!kids.length && match) {
+            displayItems.push({ node: n, key: nodeKey(n, idx), level: lvl, hasKids: false, pathHint: pathArr.join(' › ') });
+          } else if (kids.length) {
+            if (match && !kids.some(function (c) { return c.nama.toLowerCase().indexOf(q) >= 0; })) {
+              displayItems.push({ node: n, key: nodeKey(n, idx), level: lvl, hasKids: true, kidsCount: kids.length, pathHint: pathArr.join(' › ') });
+            }
+            collectAll(kids, lvl + 1, pathArr.concat([n.nama]));
+          }
+        });
+      })(l.sub_layanan, 2, []);
+    } else {
+      var lvlNow = validDrill.length + 2;
+      displayItems = curNodes.map(function (n, idx) {
+        var kids = activeKids(n.sub_layanan);
+        return { node: n, key: nodeKey(n, idx), level: lvlNow, hasKids: kids.length > 0, kidsCount: kids.length, pathHint: '' };
+      });
+    }
+
+    var tabList = withSubs.length ? withSubs : [l];
+    var slaRoot = l.estimasi_sla_jam < 24 ? (l.estimasi_sla_jam + ' Jam') : (Math.round(l.estimasi_sla_jam / 24) + ' Hari Kerja');
+
+    return pubNavbar() +
+      '<section class="subcat-hero"><div class="container">' +
+      '<div class="subcat-crumb-top"><button type="button" data-nav="home">Beranda</button><span>›</span><span style="color:var(--text);font-weight:700">Katalog Sub Menu Pelayanan</span></div>' +
+      '<div class="subcat-top-row">' +
+      '<div style="max-width:650px"><span class="badge b-primary" style="margin-bottom:8px">' + ic('route', 'ic-sm') + ' Hierarki Sub-Layanan Hingga 4 Level</span>' +
+      '<h1 style="font-size:clamp(26px,3.6vw,40px);line-height:1.15;margin-bottom:8px">Katalog Sub Menu Pelayanan</h1>' +
+      '<p style="color:var(--text-2);font-size:15px">Telusuri cabang sub-layanan kecamatan secara bertingkat (Level 1 hingga Level 4). Pilih sub-menu yang sesuai kebutuhan Anda, lalu klik <b>Pelajari &amp; Ajukan</b> untuk melihat rincian persyaratan berkas.</p></div>' +
+      '<div class="subcat-metrics">' +
+      '<div class="subcat-metric"><b>' + esc(l.kode_layanan || l.id_layanan) + '</b><span>Layanan Aktif</span></div>' +
+      '<div class="subcat-metric"><b>' + (q ? 'Cari' : 'Level ' + (validDrill.length + 2)) + '</b><span>Posisi Menu</span></div>' +
+      '<div class="subcat-metric"><b>' + displayItems.length + '</b><span>Card Menu</span></div>' +
+      '</div></div>' +
+      '<div class="subcat-filter-row">' +
+      '<div class="search-box" style="flex:1;min-width:260px;max-width:460px">' + ic('search', 'ic-sm') +
+      '<input id="subMenuSearch" type="search" placeholder="Cari sub-layanan: contoh KTP Baru, KTP Perbaikan, KK..." value="' + esc(STATE._subMenuSearch || '') + '"></div>' +
+      '<div class="subcat-tabs">' + tabList.map(function (t) {
+        var isAct = t.id_layanan === l.id_layanan;
+        return '<button type="button" class="subcat-tab ' + (isAct ? 'active' : '') + '" data-submenu-parent="' + esc(t.id_layanan) + '">' + esc(t.kode_layanan || t.id_layanan) + ' · ' + esc(t.nama_layanan) + '</button>';
+      }).join('') + '</div></div></div></section>' +
+
+      '<section class="section" style="padding:28px 0 48px"><div class="container">' +
+      (displayItems.length ? '<article class="subcat-card">' +
+        '<header class="subcat-card-head"><div>' +
+        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px">' +
+        '<span class="badge b-primary mono">' + esc(l.kode_layanan || l.id_layanan) + '</span>' +
+        '<span class="badge b-ok">Hingga 4 Level</span>' +
+        '<span class="badge b-muted">' + esc(slaRoot) + '</span></div>' +
+        '<h2 style="font-size:19px">' + esc(l.nama_layanan) + '</h2></div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+        (validDrill.length && !q ? '<button type="button" class="btn btn-sm btn-outline" id="btnSubMenuBack">' + ic('arrowLeft', 'ic-sm') + ' Kembali</button>' : '') +
+        '<button type="button" class="btn btn-sm btn-outline" data-submenu-rootdetail="' + esc(l.id_layanan) + '">Pelajari &amp; Ajukan ' + ic('arrowRight', 'ic-sm') + '</button></div></header>' +
+        '<div class="subcat-crumb-bar">' +
+        (q ? '<span style="color:var(--primary);font-weight:600">Hasil pencarian "' + esc(STATE._subMenuSearch) + '" pada ' + esc(l.kode_layanan || l.id_layanan) + '</span>'
+          : trail.map(function (tr, idx) {
+            var last = idx === trail.length - 1;
+            if (last) return '<span style="font-weight:700;color:var(--text)">' + esc(tr.title) + '</span>';
+            return '<button type="button" class="subcat-crumb-btn" data-submenu-crumb="' + idx + '">' + esc(tr.title) + '</button><span style="color:var(--text-2)">›</span>';
+          }).join('')) +
+        '</div>' +
+        '<div class="subcat-grid">' + displayItems.map(function (it) {
+          var n = it.node;
+          var af = getAssetFlags(n);
+          var slaTxt = (n.estimasi_sla_jam || l.estimasi_sla_jam) < 24
+            ? ((n.estimasi_sla_jam || l.estimasi_sla_jam) + ' Jam')
+            : (Math.round((n.estimasi_sla_jam || l.estimasi_sla_jam) / 24) + ' Hari Kerja');
+          if (it.hasKids) {
+            return '<button type="button" class="subcat-item" data-submenu-drill="' + esc(it.key) + '">' +
+              '<div><div class="subcat-item-top"><span class="badge b-primary mono">Level ' + it.level + '</span><span class="badge b-muted">' + it.kidsCount + ' Sub-Menu</span></div>' +
+              '<h3>' + esc(n.nama) + '</h3>' +
+              '<p>Pilih dari ' + it.kidsCount + ' sub-menu di dalam kategori ' + esc(n.nama) + '.</p></div>' +
+              '<div class="subcat-item-foot"><span style="color:var(--text-2);display:inline-flex;align-items:center;gap:5px">' + ic('route', 'ic-sm') + ' Buka Cabang</span>' +
+              '<span style="color:var(--primary);font-weight:700;display:inline-flex;align-items:center;gap:4px">Pilih Menu ' + ic('arrowRight', 'ic-sm') + '</span></div></button>';
+          }
+          return '<button type="button" class="subcat-item" data-submenu-leaf="' + esc(it.key) + '">' +
+            '<div><div class="subcat-item-top"><span class="badge b-muted mono">Level ' + it.level + '</span><span class="badge b-ok">' + esc(slaTxt) + '</span></div>' +
+            (it.pathHint ? '<div style="font-size:11.5px;font-weight:600;color:var(--primary);margin-top:6px">' + esc(it.pathHint) + '</div>' : '') +
+            '<h3>' + esc(n.nama) + '</h3>' +
+            '<p>Layanan resmi ' + esc(n.nama) + ' Kecamatan Sukaresmi.</p></div>' +
+            '<div class="subcat-item-foot"><div class="subcat-icons">' +
+            '<span class="' + (af.video ? 'subcat-ic-on' : 'subcat-ic-off') + '" title="Video">' + ic('video', 'ic-sm') + '</span>' +
+            '<span class="' + (af.pdf ? 'subcat-ic-on' : 'subcat-ic-off') + '" title="PDF">' + ic('fileText', 'ic-sm') + '</span>' +
+            '<span class="' + (af.form ? 'subcat-ic-on' : 'subcat-ic-off') + '" title="Form">' + ic('listChecks', 'ic-sm') + '</span>' +
+            '<span class="' + (af.roadmap ? 'subcat-ic-on' : 'subcat-ic-off') + '" title="Roadmap">' + ic('route', 'ic-sm') + '</span></div>' +
+            '<span style="color:var(--primary);font-weight:700;display:inline-flex;align-items:center;gap:4px">Pelajari &amp; Ajukan ' + ic('arrowRight', 'ic-sm') + '</span></div></button>';
+        }).join('') + '</div></article>'
+        : '<div class="card empty-state"><div class="empty-ic">' + ic('search') + '</div><h3>Sub-layanan tidak ditemukan</h3><p style="margin:6px 0 14px">Coba kata kunci lain atau tampilkan kembali seluruh sub-layanan.</p><button type="button" class="btn btn-primary" id="btnResetSubMenu">Tampilkan Semua Sub-Layanan</button></div>') +
+      '</div></section>' + pubFooter();
+  }
+
   // ─── 3. FORMULIR PENGAJUAN ONLINE ─────────────────────────────────────────
   function viewAjukan(id) {
     var list = (STATE.katalog && STATE.katalog.layanan) || [];
     var l = list.find(function (x) { return x.id_layanan === id; }) || list[0];
+    var subLabel = '';
+    if (STATE._detailSubKey && Array.isArray(l.sub_layanan)) {
+      (function findLbl(nodes, pref) {
+        (nodes || []).forEach(function (n, idx) {
+          var lbl = pref ? (pref + ' › ' + n.nama) : n.nama;
+          if ((n.id || (n.kode || '') + '_' + idx + '_' + n.nama) === STATE._detailSubKey || n.id === STATE._detailSubKey) subLabel = lbl;
+          if (!subLabel && Array.isArray(n.sub_layanan)) findLbl(n.sub_layanan, lbl);
+        });
+      })(l.sub_layanan, '');
+    }
     return pubNavbar() +
       '<section class="section"><div class="container" style="max-width:780px">' +
       '<button class="btn btn-sm btn-outline" style="margin-bottom:14px" data-nav="detail" data-param="' + esc(l.id_layanan) + '">' + ic('arrowLeft', 'ic-sm') + ' Kembali ke Detail</button>' +
       '<div class="stepper"><div class="step active"><span class="num">1</span> Data Pemohon</div><div class="step active"><span class="num">2</span> Unggah Berkas</div><div class="step"><span class="num">3</span> Konfirmasi &amp; Kirim</div></div>' +
-      '<form class="card" id="formAjukan" data-id="' + esc(l.id_layanan) + '">' +
-      '<span class="badge b-primary" style="margin-bottom:8px">' + esc(l.kode_layanan) + '</span>' +
-      '<h1 style="font-size:24px;margin-bottom:4px">Pengajuan: ' + esc(l.nama_layanan) + '</h1>' +
+      '<form class="card" id="formAjukan" data-id="' + esc(l.id_layanan) + '" data-sub-label="' + esc(subLabel) + '">' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"><span class="badge b-primary">' + esc(l.kode_layanan) + '</span>' + (subLabel ? '<span class="badge b-info">Sub: ' + esc(subLabel) + '</span>' : '') + '</div>' +
+      '<h1 style="font-size:24px;margin-bottom:4px">Pengajuan: ' + esc(l.nama_layanan) + (subLabel ? ' — ' + esc(subLabel) : '') + '</h1>' +
       '<p style="font-size:13.5px;color:var(--text-2);margin-bottom:20px">Data ini otomatis menjadi dasar pembuatan surat resmi melalui <b>gas-doc-engine</b>.</p>' +
       '<div class="form-grid">' +
       '<div class="form-group"><label>NIK (16 Digit) <span class="req">*</span></label><input class="input mono" name="nik" maxlength="16" placeholder="320519xxxxxxxxxx" required></div>' +
@@ -2060,6 +2210,7 @@
   function render() {
     var app = $('app'), r = STATE.route;
     if (r === 'home') app.innerHTML = viewHome();
+    else if (r === 'sub-menu') app.innerHTML = viewSubMenu(STATE.param);
     else if (r === 'detail') app.innerHTML = viewDetail(STATE.param);
     else if (r === 'ajukan') app.innerHTML = viewAjukan(STATE.param);
     else if (r === 'lacak') { app.innerHTML = viewLacak(STATE.param); runLacak(STATE.param || 'GS-2026-0042'); }
@@ -2098,17 +2249,23 @@
       $('btnInstallPwa').onclick = function () { STATE.installPrompt.prompt(); STATE.installPrompt = null; $('btnInstallPwa').classList.add('hidden'); };
     }
     if ($('heroTrackForm')) $('heroTrackForm').onsubmit = function (e) { e.preventDefault(); nav('lacak', $('heroTrackInput').value.trim() || 'GS-2026-0042'); };
+    if ($('subMenuSearch')) $('subMenuSearch').oninput = function () { STATE._subMenuSearch = this.value; render(); var el = $('subMenuSearch'); if (el) { el.focus(); try { el.setSelectionRange(el.value.length, el.value.length); } catch (_) {} } };
+    if ($('btnResetSubMenu')) $('btnResetSubMenu').onclick = function () { STATE._subMenuSearch = ''; render(); };
+    if ($('btnSubMenuBack')) $('btnSubMenuBack').onclick = function () { if (Array.isArray(STATE._subMenuDrill)) STATE._subMenuDrill.pop(); render(); };
     if ($('svcSearch')) $('svcSearch').oninput = function () { STATE.searchSvc = this.value; render(); var el = $('svcSearch'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } };
     if ($('btnResetSvc')) $('btnResetSvc').onclick = function () { STATE.searchSvc = ''; STATE.katFilter = 'Semua'; render(); };
     if ($('btnUnduhForm')) $('btnUnduhForm').onclick = function () { toast('Formulir persyaratan diunduh.', 'info'); };
     if ($('inputBerkas')) $('inputBerkas').onchange = function () { $('fileCountInfo').textContent = $('inputBerkas').files.length + ' berkas siap diunggah.'; };
     if ($('formAjukan')) $('formAjukan').onsubmit = function (e) {
       e.preventDefault(); var fd = new FormData(e.target), btn = $('btnSubmitAjukan');
+      var subLbl = e.target.dataset.subLabel || '';
+      var catTxt = String(fd.get('catatan_pemohon') || '').trim();
+      var fullCatatan = subLbl ? ('[Sub: ' + subLbl + '] ' + catTxt).trim() : catTxt;
       btn.disabled = true; btn.textContent = 'Mengirim...';
       api('publik.ajukan', {
         id_layanan: e.target.dataset.id, nik: fd.get('nik'), nama_pemohon: fd.get('nama_pemohon'),
         no_wa: fd.get('no_wa'), email: fd.get('email'), alamat_desa: fd.get('alamat_desa'),
-        catatan_pemohon: fd.get('catatan_pemohon'), berkas: []
+        catatan_pemohon: fullCatatan, berkas: []
       }).then(function (res) { toast('Terkirim! Nomor Tiket: ' + res.no_tiket, 'ok'); nav('lacak', res.no_tiket); })
         .catch(function (err) { btn.disabled = false; btn.textContent = 'Kirim Permohonan'; toast(err.message, 'err'); });
     };
@@ -2135,7 +2292,17 @@
 
   document.addEventListener('click', function (e) {
     var navEl = e.target.closest('[data-nav]');
-    if (navEl) { e.preventDefault(); nav(navEl.dataset.nav, navEl.dataset.param || null); return; }
+    if (navEl) { e.preventDefault(); if (navEl.dataset.nav === 'detail') STATE._detailSubKey = ''; nav(navEl.dataset.nav, navEl.dataset.param || null); return; }
+    var smp = e.target.closest('[data-submenu-parent]');
+    if (smp) { STATE._subMenuParentId = smp.dataset.submenuParent; STATE._subMenuDrill = []; STATE._subMenuSearch = ''; nav('sub-menu', smp.dataset.submenuParent); return; }
+    var smc = e.target.closest('[data-submenu-crumb]');
+    if (smc) { STATE._subMenuDrill = (STATE._subMenuDrill || []).slice(0, Number(smc.dataset.submenuCrumb)); render(); return; }
+    var smd = e.target.closest('[data-submenu-drill]');
+    if (smd) { STATE._subMenuDrill = (STATE._subMenuDrill || []).concat([smd.dataset.submenuDrill]); render(); return; }
+    var sml = e.target.closest('[data-submenu-leaf]');
+    if (sml) { STATE._detailSubKey = sml.dataset.submenuLeaf; nav('detail', STATE._subMenuParentId); return; }
+    var smr = e.target.closest('[data-submenu-rootdetail]');
+    if (smr) { STATE._detailSubKey = ''; nav('detail', smr.dataset.submenuRootdetail); return; }
     var scEl = e.target.closest('[data-scroll]');
     if (scEl) {
       e.preventDefault();
